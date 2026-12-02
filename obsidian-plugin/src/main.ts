@@ -140,9 +140,11 @@ export default class PubObsPlugin extends Plugin {
           repoName: repo.name,
           vaultFolder: '',
           subfolder: '',
+          contentBackend: repo.content_backend ?? 'git',
         };
       } else {
         this.settings.repoMappings[repo.id].repoName = repo.name;
+        this.settings.repoMappings[repo.id].contentBackend = repo.content_backend ?? 'git';
       }
     }
     await this.saveSettings();

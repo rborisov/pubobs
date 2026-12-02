@@ -95,6 +95,7 @@ jest.mock('obsidian', () => ({
 import { repoPathToVaultPath, SyncManager, semverGte, injectPluginFrontmatter, parseFrontmatterPlugins } from '../src/sync';
 import { renderNoteToHTML } from '../src/renderer';
 import { BackendClient } from '../src/client';
+import { gitBlobSha } from '../src/versioning';
 
 describe('repoPathToVaultPath', () => {
   test('no vaultFolder, no subfolder — returns path unchanged', () => {
@@ -395,7 +396,7 @@ describe('SyncManager.syncRepo', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][3];
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
     expect(deletedPaths).toContain('notes/pulled-then-deleted.md');
   });
 
@@ -466,7 +467,7 @@ describe('SyncManager.syncRepo', () => {
 
     await manager.syncRepo('repo-1', { force: true });
     expect(client.sync).toHaveBeenCalledTimes(1);
-    const syncFiles = (client.sync as jest.Mock).mock.calls[0][1];
+    const syncFiles = (client.sync as jest.Mock).mock.calls[0][1].files;
     expect(syncFiles).toHaveLength(1);
     expect(syncFiles[0].path).toBe('notes/foo.md');
   });
@@ -685,7 +686,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await syncPromise;
 
     expect(client.sync).toHaveBeenCalled();
-    const syncFiles = (client.sync as jest.Mock).mock.calls[0][1];
+    const syncFiles = (client.sync as jest.Mock).mock.calls[0][1].files;
     expect(syncFiles).toHaveLength(1);
     expect(syncFiles[0].path).toBe('notes/new.md');
     expect(getNotices().some(n => n.includes('skipped'))).toBe(false);
@@ -709,7 +710,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await expect(manager.syncRepo('repo-1')).resolves.toBeUndefined();
 
     expect(client.sync).toHaveBeenCalled();
-    const syncFiles = (client.sync as jest.Mock).mock.calls[0][1];
+    const syncFiles = (client.sync as jest.Mock).mock.calls[0][1].files;
     expect(syncFiles).toHaveLength(1);
     expect(syncFiles[0].path).toBe('notes/good.md');
 
@@ -764,7 +765,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const manager = new SyncManager(app as any, client as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
     await manager.syncRepo('repo-1');
 
-    const dataFiles = (client.sync as jest.Mock).mock.calls[0][4];
+    const dataFiles = (client.sync as jest.Mock).mock.calls[0][1].data_files;
     const paths = dataFiles.map((d: { path: string }) => d.path).sort();
     expect(paths).toEqual(['data/table.csv', 'views/tasks.base']);
     const tableEntry = dataFiles.find((d: { path: string }) => d.path === 'data/table.csv');
@@ -787,7 +788,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
     await manager.syncRepo('repo-1');
 
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][3];
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
     expect(deletedPaths).toEqual([]);
   });
 
@@ -801,7 +802,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
     await manager.syncRepo('repo-1');
 
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][3];
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
     expect(deletedPaths).toEqual(['data/gone.csv']);
   });
 
@@ -823,7 +824,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][3];
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
     expect(deletedPaths).not.toContain('data/table.csv');
   });
 
@@ -840,7 +841,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][3];
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
     expect(deletedPaths).not.toContain('data/table.csv');
   });
 
@@ -874,7 +875,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
     await manager.syncRepo('repo-1');
 
-    expect((client.sync as jest.Mock).mock.calls[0][4]).toEqual([]);
+    expect((client.sync as jest.Mock).mock.calls[0][1].data_files).toEqual([]);
   });
 
   test('a data file in the repo is written into the mapped vault folder', async () => {
@@ -891,7 +892,12 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect(app.vault.create).toHaveBeenCalledWith('Published/data/table.csv', 'a,b\n1,2\n');
-    expect(settings.pullSHAs['repo-1']['data/table.csv']).toBe('sha1');
+    // The pulled file is then re-pushed in the same sync (its syncHashes entry
+    // is unset), and the accepted push records the git blob SHA of the bytes
+    // it uploaded — what a real server would list for them, unlike 'sha1'.
+    const pushed = (client.sync as jest.Mock).mock.calls[0][1].data_files[0];
+    expect(pushed.path).toBe('data/table.csv');
+    expect(settings.pullSHAs['repo-1']['data/table.csv']).toBe(await gitBlobSha(pushed.content));
   });
 
   // FNV-1a 32-bit, mirroring sync.ts's private fnv1a() exactly — needed here
@@ -1004,7 +1010,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
 
     expect(app.vault.create).not.toHaveBeenCalled();
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][3];
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
     expect(deletedPaths).toContain('data/table.csv');
   });
 
@@ -1040,7 +1046,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const { notices, client } = await syncWithFailingDataFiles(err);
 
     expect(client.sync).toHaveBeenCalled();
-    expect((client.sync as jest.Mock).mock.calls[0][1]).toHaveLength(1);
+    expect((client.sync as jest.Mock).mock.calls[0][1].files).toHaveLength(1);
     expect(notices.some(n => n.includes('data files not synced'))).toBe(false);
   });
 
@@ -1083,7 +1089,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
 
     // Notes still sync…
     expect(client.sync).toHaveBeenCalled();
-    expect((client.sync as jest.Mock).mock.calls[0][1]).toHaveLength(1);
+    expect((client.sync as jest.Mock).mock.calls[0][1].files).toHaveLength(1);
     // …and the user is not told their server is down when it is merely older
     // than the plugin.
     expect(notices.some(n => n.includes('data files not synced'))).toBe(false);
@@ -1172,7 +1178,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect((client.sync as jest.Mock).mock.calls).toHaveLength(2);
-    const secondDataFiles = (client.sync as jest.Mock).mock.calls[1][4];
+    const secondDataFiles = (client.sync as jest.Mock).mock.calls[1][1].data_files;
     expect(secondDataFiles.map((d: { path: string }) => d.path)).toContain('data/huge.csv');
   });
 
@@ -1211,5 +1217,243 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.listDataFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe('SyncManager versioned sync (base_ver, conflicts)', () => {
+  const KEY = 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE';
+
+  // A vault whose files are a path → content map, with Obsidian's
+  // create/modify reflected in later reads and enumeration.
+  function makeVault(initial: Record<string, string>) {
+    const TFileMock = (jest.requireMock('obsidian') as any).TFile;
+    const contents = new Map(Object.entries(initial));
+    const fileFor = (path: string) => {
+      const f = new TFileMock();
+      const base = path.slice(path.lastIndexOf('/') + 1);
+      const dot = base.lastIndexOf('.');
+      Object.assign(f, { path, extension: dot >= 0 ? base.slice(dot + 1) : '', basename: base.replace(/\.[^.]*$/, '') });
+      return f;
+    };
+    return {
+      contents,
+      app: {
+        vault: {
+          getFiles: jest.fn(() => [...contents.keys()].map(fileFor)),
+          getAbstractFileByPath: jest.fn((p: string) => (contents.has(p) ? fileFor(p) : null)),
+          create: jest.fn(async (p: string, c: string) => { contents.set(p, c); }),
+          modify: jest.fn(async (f: { path: string }, c: string) => { contents.set(f.path, c); }),
+          createFolder: jest.fn().mockResolvedValue(undefined),
+          read: jest.fn(async (f: { path: string }) => contents.get(f.path) ?? ''),
+        },
+        metadataCache: {
+          getFileCache: jest.fn().mockReturnValue({ frontmatter: {} }),
+          getFirstLinkpathDest: jest.fn().mockReturnValue(null),
+        },
+      },
+    };
+  }
+
+  function makeClient(remote: Array<{ path: string; content: string; sha: string }> = []) {
+    return {
+      listFiles: jest.fn().mockResolvedValue(remote),
+      listDataFiles: jest.fn().mockResolvedValue({ files: [], skipped: [] }),
+      getNoteKey: jest.fn().mockResolvedValue(KEY),
+      sync: jest.fn().mockResolvedValue({ commit_sha: '7', seq: 7, note_keys: {} }),
+    };
+  }
+
+  function makeSettings(pullSHAs: Record<string, string> = {}, syncHashes: Record<string, string> = {}) {
+    return {
+      repoMappings: { 'repo-1': { repoName: 'Blog', vaultFolder: 'Published', subfolder: '', contentBackend: 'native' } },
+      pullSHAs: { 'repo-1': { ...pullSHAs } } as Record<string, Record<string, string>>,
+      syncHashes: { 'repo-1': { ...syncHashes } } as Record<string, Record<string, string>>,
+      noteKeys: { 'repo-1': {} } as Record<string, Record<string, string>>,
+      dataFileExtensions: 'csv',
+      dataFileMaxMB: 5,
+    };
+  }
+
+  function notices(): string[] {
+    return (jest.requireMock('obsidian') as { __notices: string[] }).__notices;
+  }
+
+  function payloadOf(client: { sync: jest.Mock }, call = 0) {
+    return client.sync.mock.calls[call][1];
+  }
+
+  beforeEach(() => {
+    (renderNoteToHTML as jest.Mock).mockReset();
+    (renderNoteToHTML as jest.Mock).mockResolvedValue({ html: '<p>mock</p>', assets: new Map() });
+    notices().length = 0;
+  });
+
+  test('sends versioned:true with base_ver per file, data file and deletion', async () => {
+    const { app } = makeVault({ 'Published/notes/new.md': '# New', 'Published/notes/changed.md': '# Changed', 'Published/d.csv': 'a,b' });
+    const client = makeClient();
+    const settings = makeSettings(
+      { 'notes/changed.md': 'sha-changed', 'd.csv': 'sha-csv', 'notes/gone.md': 'sha-gone' },
+      { 'notes/changed.md': 'stale', 'd.csv': 'stale', 'notes/gone.md': 'h' },
+    );
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    const p = payloadOf(client);
+    expect(p.versioned).toBe(true);
+    const vers = Object.fromEntries(p.files.map((f: { path: string; base_ver: string }) => [f.path, f.base_ver]));
+    expect(vers).toEqual({ 'notes/new.md': '', 'notes/changed.md': 'sha-changed' });
+    expect(p.data_files).toEqual([{ path: 'd.csv', content: 'a,b', base_ver: 'sha-csv' }]);
+    expect(p.deleted_paths).toEqual([{ path: 'notes/gone.md', base_ver: 'sha-gone' }]);
+    for (const a of p.assets) expect('base_ver' in a).toBe(false);
+  });
+
+  test('a successful push records the git blob SHA of the uploaded bytes as the next base_ver', async () => {
+    const { app } = makeVault({ 'Published/notes/new.md': '# New', 'Published/d.csv': 'a,b' });
+    const client = makeClient();
+    const settings = makeSettings({ 'notes/gone.md': 'sha-gone' }, { 'notes/gone.md': 'h' });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    const sent = payloadOf(client).files[0].md_content;
+    expect(settings.pullSHAs['repo-1']['notes/new.md']).toBe(await gitBlobSha(sent));
+    expect(settings.pullSHAs['repo-1']['d.csv']).toBe(await gitBlobSha('a,b'));
+    expect(settings.pullSHAs['repo-1']['notes/gone.md']).toBeUndefined();
+    expect(notices().some(n => n.includes('version 7'))).toBe(true);
+
+    // The next sync sees nothing to pull or push for these paths.
+    client.listFiles.mockResolvedValue([{ path: 'notes/new.md', content: sent, sha: await gitBlobSha(sent) }]);
+    client.sync.mockClear();
+    await manager.syncRepo('repo-1');
+    expect(app.vault.modify).not.toHaveBeenCalled();
+    expect(client.sync).not.toHaveBeenCalled();
+  });
+
+  test('a server-skipped data file does not get a new base_ver', async () => {
+    const { app } = makeVault({ 'Published/d.csv': 'a,b' });
+    const client = makeClient();
+    client.sync.mockResolvedValue({ commit_sha: '7', seq: 7, note_keys: {}, skipped_paths: [{ path: 'd.csv', size: 1, reason: 'too_large' }] });
+    const settings = makeSettings({ 'd.csv': 'sha-old' }, { 'd.csv': 'stale' });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(settings.pullSHAs['repo-1']['d.csv']).toBe('sha-old');
+  });
+
+  async function failedSync(err: Error) {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Mine', 'Published/d.csv': 'x' });
+    const client = makeClient();
+    client.sync.mockRejectedValue(err);
+    const settings = makeSettings(
+      { 'notes/a.md': 'sha-a', 'notes/gone.md': 'sha-gone' },
+      { 'notes/a.md': 'stale', 'notes/gone.md': 'h' },
+    );
+    settings.noteKeys['repo-1'] = { 'notes/a.md': KEY, 'notes/gone.md': KEY };
+    const before = JSON.parse(JSON.stringify({ p: settings.pullSHAs, s: settings.syncHashes, k: settings.noteKeys }));
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    return { client, settings, before, contents };
+  }
+
+  test('409: nothing is recorded as synced, one Notice lists the paths, no retry, local files untouched', async () => {
+    const err = Object.assign(new Error('conflict'), { status: 409, body: { error: 'conflict', paths: ['notes/a.md', 'notes/gone.md'] } });
+    const { client, settings, before, contents } = await failedSync(err);
+
+    expect(client.sync).toHaveBeenCalledTimes(1);
+    expect({ p: settings.pullSHAs, s: settings.syncHashes, k: settings.noteKeys }).toEqual(before);
+    const conflictNotices = notices().filter(n => n.includes('newer changes'));
+    expect(conflictNotices).toHaveLength(1);
+    expect(conflictNotices[0]).toContain('notes/a.md');
+    expect(conflictNotices[0]).toContain('notes/gone.md');
+    expect(notices().some(n => n.includes('sync failed'))).toBe(false);
+    expect(contents.get('Published/notes/a.md')).toBe('# Mine');
+  });
+
+  test('503 while migrating: migration Notice, no state change', async () => {
+    const err = Object.assign(new Error('repo is migrating'), { status: 503, body: { error: 'repo is migrating' } });
+    const { client, settings, before } = await failedSync(err);
+
+    expect(client.sync).toHaveBeenCalledTimes(1);
+    expect({ p: settings.pullSHAs, s: settings.syncHashes, k: settings.noteKeys }).toEqual(before);
+    expect(notices()).toContain('PubObs: this repository is being migrated; try again in a few minutes.');
+  });
+
+  test('a native repo never gets the git credential hint', async () => {
+    const err = Object.assign(new Error('configure your git credential for this repo'), { status: 403 });
+    await failedSync(err);
+    expect(notices().some(n => n.includes('Settings before publishing'))).toBe(false);
+    expect(notices().some(n => n.includes('sync failed'))).toBe(true);
+  });
+
+  // Upgrade path: plugins before 0.4.0 never recorded the ver of their own
+  // pushes, so a note edited again since its last push still remembers the
+  // ver it last *pulled*. When the server holds exactly what this vault last
+  // pushed, that server ver is the right base — no conflict.
+  test('adopts the server ver when the server holds exactly what this vault last pushed', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Pushed' });
+    const client = makeClient();
+    const settings = makeSettings();
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+    await manager.syncRepo('repo-1'); // records syncHashes for '# Pushed'
+
+    settings.pullSHAs['repo-1']['notes/a.md'] = 'stale-pull-sha';
+    contents.set('Published/notes/a.md', '# Edited again');
+    client.listFiles.mockResolvedValue([{ path: 'notes/a.md', content: '# Pushed', sha: 'server-sha' }]);
+    client.sync.mockClear();
+    await manager.syncRepo('repo-1');
+
+    expect(app.vault.modify).not.toHaveBeenCalled();
+    expect(contents.get('Published/notes/a.md')).toBe('# Edited again');
+    expect(payloadOf(client).files[0].base_ver).toBe('server-sha');
+  });
+
+  test('same for a locally deleted file: the deletion carries the server ver', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Pushed' });
+    const client = makeClient();
+    const settings = makeSettings();
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+    await manager.syncRepo('repo-1');
+
+    settings.pullSHAs['repo-1']['notes/a.md'] = 'stale-pull-sha';
+    contents.delete('Published/notes/a.md');
+    client.listFiles.mockResolvedValue([{ path: 'notes/a.md', content: '# Pushed', sha: 'server-sha' }]);
+    client.sync.mockClear();
+    await manager.syncRepo('repo-1');
+
+    expect(app.vault.create).not.toHaveBeenCalled();
+    expect(payloadOf(client).deleted_paths).toEqual([{ path: 'notes/a.md', base_ver: 'server-sha' }]);
+  });
+
+  // A local file whose bytes are exactly the ver this vault last pulled has
+  // no local edits, whatever syncHashes says (e.g. a pull whose follow-up
+  // push hit a 409), so a newer server version is pulled over it.
+  test('pulls over a local file that still equals the last pulled version', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# v2' });
+    const client = makeClient([{ path: 'notes/a.md', content: '# v3', sha: 'v3' }]);
+    const settings = makeSettings({ 'notes/a.md': await gitBlobSha('# v2') }, { 'notes/a.md': 'hash-of-v1' });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(contents.get('Published/notes/a.md')).toBe('# v3');
+    // Re-pushed in the same sync, so the recorded ver is that of the bytes uploaded.
+    expect(payloadOf(client).files[0].base_ver).toBe('v3');
+    expect(settings.pullSHAs['repo-1']['notes/a.md']).toBe(await gitBlobSha('# v3'));
+  });
+
+  test('both changed: local edits are kept and pushed against the old base (server answers 409)', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Mine' });
+    const client = makeClient([{ path: 'notes/a.md', content: '# Theirs', sha: 'theirs' }]);
+    const settings = makeSettings({ 'notes/a.md': 'base' }, { 'notes/a.md': 'hash-of-base' });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(contents.get('Published/notes/a.md')).toBe('# Mine');
+    expect(payloadOf(client).files[0].base_ver).toBe('base');
   });
 });

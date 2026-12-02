@@ -1,5 +1,6 @@
 import { App, TFile, Notice, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import type { BackendClient, SyncFile, SyncAsset, SyncDataFile } from './client';
+import { gitBlobSha, buildSyncPayload, syncFailureNotice, syncVersionLabel } from './versioning';
 import type { PubObsSettings } from './types';
 import { renderNoteToHTML, extractStyles } from './renderer';
 import { parseDataFileExtensions, isDataFilePath, utf8ByteLength } from './datafiles';
@@ -162,7 +163,8 @@ export class SyncManager {
         if (existingForCheck instanceof TFile) {
           const localContent = await this.app.vault.read(existingForCheck);
           const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
-          if (lastSyncedHash !== undefined && fnv1a(localContent) !== lastSyncedHash) {
+          if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
+            adoptIfServerHoldsLastPush(storedPullSHAs, file, lastSyncedHash);
             continue;
           }
         } else if (
@@ -177,8 +179,12 @@ export class SyncManager {
           // a pending deletion: don't resurrect it here, and drop any stale
           // pull-SHA cache for it. The push phase below will still see this
           // path missing from the vault and re-attempt the deletion on the
-          // remote.
-          delete storedPullSHAs[file.path];
+          // remote. If the server still holds exactly what this vault last
+          // pushed, its ver is the deletion's base_ver instead (otherwise the
+          // deletion goes out with base_ver "" and a native repo refuses it).
+          if (!adoptIfServerHoldsLastPush(storedPullSHAs, file, (this.settings.syncHashes[repoId] ?? {})[file.path])) {
+            delete storedPullSHAs[file.path];
+          }
           continue;
         }
 
@@ -251,7 +257,8 @@ export class SyncManager {
                 // made locally and haven't been pushed yet.
                 const localContent = await this.app.vault.read(existing);
                 const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
-                if (lastSyncedHash !== undefined && fnv1a(localContent) !== lastSyncedHash) {
+                if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
+                  adoptIfServerHoldsLastPush(storedPullSHAs, file, lastSyncedHash);
                   continue;
                 }
                 await this.app.vault.modify(existing, file.content);
@@ -264,8 +271,11 @@ export class SyncManager {
                 // pulled it — its absence means a local deletion that hasn't
                 // reached the remote yet, not new content to resurrect. Drop
                 // the stale pull-SHA and let the push phase's deletion
-                // detection (currentRepoPaths vs. knownPaths) report it.
-                delete storedPullSHAs[file.path];
+                // detection (currentRepoPaths vs. knownPaths) report it, with
+                // the server's ver when it still holds this vault's last push.
+                if (!adoptIfServerHoldsLastPush(storedPullSHAs, file, (this.settings.syncHashes[repoId] ?? {})[file.path])) {
+                  delete storedPullSHAs[file.path];
+                }
                 continue;
               } else {
                 const dir = vaultPath.split('/').slice(0, -1).join('/');
@@ -347,7 +357,7 @@ export class SyncManager {
     const currentRepoPaths = new Set<string>();
 
     notice.setMessage(`Checking ${vaultFiles.length} note(s)…`);
-    const syncFiles: SyncFile[] = [];
+    const syncFiles: Omit<SyncFile, 'base_ver'>[] = [];
     const assetMap = new Map<string, ArrayBuffer>();
     let skipped = 0;
     const failedFiles: Array<{ path: string; reason: string }> = [];
@@ -414,7 +424,7 @@ export class SyncManager {
     const dataExts = parseDataFileExtensions(this.settings.dataFileExtensions ?? '');
     const dataMaxMB = this.settings.dataFileMaxMB ?? 5;
     const dataMaxBytes = Math.max(1, dataMaxMB) * 1024 * 1024;
-    const syncDataFiles: SyncDataFile[] = [];
+    const syncDataFiles: Omit<SyncDataFile, 'base_ver'>[] = [];
     const oversized: string[] = [];
 
     if (dataExts.length > 0) {
@@ -487,18 +497,6 @@ export class SyncManager {
       return true;
     });
 
-    // Remove cached state for notes that no longer exist
-    if (this.settings.noteKeys?.[repoId]) {
-      for (const p of deletedPaths) {
-        delete this.settings.noteKeys[repoId][p];
-      }
-    }
-    for (const p of deletedPaths) {
-      if (this.settings.pullSHAs[repoId]) {
-        delete this.settings.pullSHAs[repoId][p];
-      }
-    }
-
     const syncAssets: SyncAsset[] = Array.from(assetMap.entries()).map(([vaultPath, buf]) => ({
       path: this.assetRepoPath(vaultPath, vaultFolder, subfolder),
       content: bufferToBase64(buf),
@@ -525,8 +523,29 @@ export class SyncManager {
     }
 
     console.log(`[PubObs] syncing ${syncFiles.length} changed, ${deletedPaths.length} deleted, ${skipped} unchanged, ${failedFiles.length} failed`);
+    // base_ver for every note, data file and deletion comes from pullSHAs —
+    // the ver this vault last pulled or pushed for that path. It is read
+    // here, before any state changes, and pullSHAs is only touched again
+    // after the server accepted the write.
+    const payload = buildSyncPayload({
+      files: syncFiles,
+      assets: syncAssets,
+      dataFiles: syncDataFiles,
+      deletedPaths,
+      knownVers: this.settings.pullSHAs[repoId] ?? {},
+    });
     try {
-      const result = await this.client.sync(repoId, syncFiles, syncAssets, deletedPaths, syncDataFiles);
+      const result = await this.client.sync(repoId, payload);
+
+      // Remove cached state for notes that no longer exist
+      if (this.settings.noteKeys?.[repoId]) {
+        for (const p of deletedPaths) {
+          delete this.settings.noteKeys[repoId][p];
+        }
+      }
+      if (!this.settings.pullSHAs[repoId]) this.settings.pullSHAs[repoId] = {};
+      const pullSHAs = this.settings.pullSHAs[repoId];
+      for (const p of deletedPaths) delete pullSHAs[p];
 
       // The backend is the sole authority on each note's key — always
       // overwrite our local cache with whatever it just returned, even for
@@ -559,10 +578,22 @@ export class SyncManager {
       }
 
       this.settings.syncHashes[repoId] = newHashes;
+
+      // What the server now holds for each written path is exactly the bytes
+      // just uploaded, so their git blob SHA is the base_ver of the next
+      // push — and it equals the ver the next pull lists, so that pull sees
+      // nothing new. A path the server skipped keeps its previous ver.
+      const serverSkipped = new Set((result.skipped_paths ?? []).map(s => s.path));
+      for (const f of syncFiles) {
+        if (!serverSkipped.has(f.path)) pullSHAs[f.path] = await gitBlobSha(f.md_content);
+      }
+      for (const d of syncDataFiles) {
+        if (!serverSkipped.has(d.path)) pullSHAs[d.path] = await gitBlobSha(d.content);
+      }
       await this.saveSettings();
 
       const dataSuffix = syncDataFiles.length > 0 ? `, ${syncDataFiles.length} data file(s)` : '';
-      new Notice(`PubObs: ${syncFiles.length} synced${dataSuffix}, ${deletedPaths.length} deleted, ${skipped} unchanged${failedSuffix} — ${result.commit_sha.slice(0, 7)}`);
+      new Notice(`PubObs: ${syncFiles.length} synced${dataSuffix}, ${deletedPaths.length} deleted, ${skipped} unchanged${failedSuffix} — ${syncVersionLabel(result)}`);
 
       // The server enforces its own 25 MB ceiling regardless of this client's
       // setting, and reports anything it dropped. A sync that "succeeded"
@@ -573,19 +604,16 @@ export class SyncManager {
         new Notice(`PubObs: the server skipped ${result.skipped_paths.length} file(s) — ${names}`, 10000);
       }
     } catch (e) {
-      const err = e as any;
-      const reason = e instanceof Error ? e.message : String(e);
-      // A 403 can mean strict-mode "no git credential configured", an ordinary
-      // authorization denial (e.g. the editor role was revoked), or the git
-      // remote refusing the push (a token without write access to this repo, a
-      // protected branch). Only the first is fixed in Settings, and it is the
-      // only one phrased as an instruction to configure one — so match that
-      // wording specifically. A looser /credential/i test also swallowed the
-      // remote-refusal message, whose quoted reason from the git host is the
-      // only thing that says what actually needs fixing.
-      if (err?.status === 403 && /configure your git credential/i.test(reason)) {
-        new Notice(`PubObs: configure your git credential for "${mapping.repoName}" in Settings before publishing.`, 10000);
+      // Nothing above ran for a failed request: no hash, ver or key cache was
+      // updated, so every path is retried (or, after a conflict, pulled) on
+      // the next sync. A conflict is not retried here — the pull phase of the
+      // next sync is what resolves it.
+      const notice = syncFailureNotice(e, mapping.repoName, mapping.contentBackend);
+      if (notice) {
+        if (notice.kind === 'conflict') console.warn('[PubObs] sync conflict:', e);
+        new Notice(notice.text, 10000);
       } else {
+        const reason = e instanceof Error ? e.message : String(e);
         console.error('[PubObs] sync failed:', e);
         new Notice(`PubObs: sync failed — ${reason}`, 10000);
       }
@@ -669,7 +697,7 @@ export class SyncManager {
     subfolder: string,
     repoId: string,
     detectedPluginIds: string[] = [],
-  ): Promise<{ syncFile: SyncFile; assets: Map<string, ArrayBuffer> }> {
+  ): Promise<{ syncFile: Omit<SyncFile, 'base_ver'>; assets: Map<string, ArrayBuffer> }> {
     const cache = this.app.metadataCache.getFileCache(file);
     const { position: _pos, ...frontmatter } = ((cache?.frontmatter ?? {}) as Record<string, unknown>);
 
@@ -733,6 +761,38 @@ export class SyncManager {
     }
     return p;
   }
+}
+
+/**
+ * Whether a local file has edits that have not been pushed. It has none when
+ * its hash matches the last push (syncHashes), or when its bytes are exactly
+ * the ver this vault last pulled or pushed (e.g. pulled, but the push that
+ * would have recorded its hash was refused). A file never pushed has no
+ * syncHashes entry and is treated as unedited, as before.
+ */
+async function hasUnpushedEdits(
+  localContent: string, lastSyncedHash: string | undefined, knownVer: string | undefined,
+): Promise<boolean> {
+  if (lastSyncedHash === undefined || fnv1a(localContent) === lastSyncedHash) return false;
+  if (knownVer !== undefined && await gitBlobSha(localContent) === knownVer) return false;
+  return true;
+}
+
+/**
+ * When the server's copy of a path is exactly what this vault last pushed,
+ * its ver is the correct base_ver for the next push of that path. Plugins
+ * before 0.4.0 never recorded the ver of their own pushes, so a file edited
+ * again since its last push would otherwise go out with the stale ver it
+ * last pulled and be refused as a conflict on every sync. Returns whether
+ * the ver was adopted.
+ */
+function adoptIfServerHoldsLastPush(
+  vers: Record<string, string>, remote: { path: string; content: string; sha: string },
+  lastSyncedHash: string | undefined,
+): boolean {
+  if (lastSyncedHash === undefined || fnv1a(remote.content) !== lastSyncedHash) return false;
+  vers[remote.path] = remote.sha;
+  return true;
 }
 
 // FNV-1a 32-bit hash — fast, good enough for change detection

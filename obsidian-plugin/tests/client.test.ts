@@ -103,6 +103,15 @@ describe('BackendClient', () => {
     await expect(c2.getMe()).rejects.toThrow('forbidden');
   });
 
+  test('an error carries its status and full JSON body (the conflicting paths of a sync 409)', async () => {
+    mockRequestUrl.mockResolvedValue(mockResp(409, { error: 'conflict', paths: ['a.md', 'b.csv'] }));
+    const err = await client.sync('r1', { versioned: true, files: [], assets: [], data_files: [], deleted_paths: [] })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as { status?: number }).status).toBe(409);
+    expect((err as { body?: unknown }).body).toEqual({ error: 'conflict', paths: ['a.md', 'b.csv'] });
+  });
+
   test('exchangeToken posts code and verifier without auth header', async () => {
     mockRequestUrl.mockResolvedValue(
       mockResp(200, { access_token: 'tok', refresh_token: 'ref', expires_in: 3600 })

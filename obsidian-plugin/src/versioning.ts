@@ -1,0 +1,104 @@
+// Pure helpers for the versioned sync protocol (native repo storage): the
+// per-file version id, payload assembly and the mapping of sync failures to
+// user-facing notices. No Obsidian imports, so everything here is unit-tested
+// directly.
+import type { SyncFile, SyncAsset, SyncDataFile, SyncPayload, SyncResult } from './client';
+import type { ContentBackend } from './types';
+
+/**
+ * Git blob SHA-1 of `content`: sha1("blob " + byteLength + "\0" + bytes), hex.
+ * This is the per-file `ver` the server reports from GET /files and compares
+ * a sync's `base_ver` against. Strings are hashed as their UTF-8 bytes, i.e.
+ * exactly what the sync request uploads.
+ */
+export async function gitBlobSha(content: string | Uint8Array): Promise<string> {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  const header = new TextEncoder().encode(`blob ${bytes.byteLength}\0`);
+  const buf = new Uint8Array(header.byteLength + bytes.byteLength);
+  buf.set(header, 0);
+  buf.set(bytes, header.byteLength);
+  const digest = await crypto.subtle.digest('SHA-1', buf);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export interface SyncPayloadInput {
+  files: Omit<SyncFile, 'base_ver'>[];
+  assets: SyncAsset[];
+  dataFiles: Omit<SyncDataFile, 'base_ver'>[];
+  deletedPaths: string[];
+  // repoPath → the ver this vault last pulled or pushed (settings.pullSHAs[repoId]).
+  knownVers: Record<string, string>;
+}
+
+/**
+ * Builds the sync request body. Every note, data file and deletion carries the
+ * ver this vault last saw for its path ("" for a path it has never synced), so
+ * the server can refuse a write that would overwrite a newer version. Assets
+ * are last-writer-wins server-side and never carry a base_ver.
+ */
+export function buildSyncPayload(input: SyncPayloadInput): SyncPayload {
+  const baseVer = (p: string) => input.knownVers[p] ?? '';
+  return {
+    versioned: true,
+    files: input.files.map(f => ({ ...f, base_ver: baseVer(f.path) })),
+    assets: input.assets.map(({ path, content }) => ({ path, content })),
+    data_files: input.dataFiles.map(d => ({ ...d, base_ver: baseVer(d.path) })),
+    deleted_paths: input.deletedPaths.map(path => ({ path, base_ver: baseVer(path) })),
+  };
+}
+
+const MAX_LISTED_CONFLICTS = 5;
+
+export function conflictNoticeText(repoName: string, paths: string[]): string {
+  const listed = paths.slice(0, MAX_LISTED_CONFLICTS).join(', ');
+  const rest = paths.length > MAX_LISTED_CONFLICTS ? ` and ${paths.length - MAX_LISTED_CONFLICTS} more` : '';
+  return `PubObs: the server has newer changes to ${paths.length} file(s) in "${repoName}": ${listed}${rest}. ` +
+    'Nothing was pushed and no local file was changed; sync again to pull the server versions.';
+}
+
+/**
+ * Maps a failed sync request to a dedicated notice, or null when the caller's
+ * generic "sync failed — <reason>" notice is the right message.
+ */
+export function syncFailureNotice(
+  e: unknown, repoName: string, backend: ContentBackend | undefined,
+): { kind: 'conflict' | 'migrating' | 'busy' | 'credential'; text: string } | null {
+  const err = e as { status?: number; message?: string; body?: { error?: string; paths?: unknown } };
+  const reason = e instanceof Error ? e.message : String(e);
+  if (err?.status === 409 && err.body?.error === 'conflict' && Array.isArray(err.body.paths)) {
+    return { kind: 'conflict', text: conflictNoticeText(repoName, err.body.paths.map(String)) };
+  }
+  if (err?.status === 503) {
+    if (/migrating/i.test(reason)) {
+      return { kind: 'migrating', text: 'PubObs: this repository is being migrated; try again in a few minutes.' };
+    }
+    return { kind: 'busy', text: `PubObs: the server is busy syncing "${repoName}" — try again in a moment.` };
+  }
+  // A 403 can mean strict-mode "no git credential configured", an ordinary
+  // authorization denial (e.g. the editor role was revoked), or the git
+  // remote refusing the push (a token without write access to this repo, a
+  // protected branch). Only the first is fixed in Settings, and it is the
+  // only one phrased as an instruction to configure one — so match that
+  // wording specifically. A looser /credential/i test also swallowed the
+  // remote-refusal message, whose quoted reason from the git host is the
+  // only thing that says what actually needs fixing. Native repos have no
+  // git credential at all.
+  if (err?.status === 403 && showsGitCredentialUI(backend) && /configure your git credential/i.test(reason)) {
+    return {
+      kind: 'credential',
+      text: `PubObs: configure your git credential for "${repoName}" in Settings before publishing.`,
+    };
+  }
+  return null;
+}
+
+/** Git credentials only exist for git-backed repos; a server that predates the field is git. */
+export function showsGitCredentialUI(backend: ContentBackend | undefined): boolean {
+  return (backend ?? 'git') === 'git';
+}
+
+/** How a successful sync names the write: "version N" for native repos, a short SHA for git. */
+export function syncVersionLabel(result: Pick<SyncResult, 'commit_sha' | 'seq'>): string {
+  if (typeof result.seq === 'number') return `version ${result.seq}`;
+  return result.commit_sha.slice(0, 7);
+}

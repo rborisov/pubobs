@@ -13,6 +13,8 @@ export interface SyncFile {
   md_content: string;
   encrypted_html: string;
   frontmatter: Record<string, unknown>;
+  // The ver (git blob SHA) this vault last pulled or pushed for path; "" = new.
+  base_ver: string;
 }
 
 export interface SyncAsset {
@@ -23,6 +25,35 @@ export interface SyncAsset {
 export interface SyncDataFile {
   path: string;    // repo-relative path
   content: string; // raw text — not base64, not encrypted
+  base_ver: string; // as SyncFile.base_ver
+}
+
+export interface SyncDeletedPath {
+  path: string;
+  base_ver: string; // as SyncFile.base_ver
+}
+
+// Assets carry no base_ver: the server applies them last-writer-wins.
+export interface SyncPayload {
+  versioned: true;
+  files: SyncFile[];
+  assets: SyncAsset[];
+  data_files: SyncDataFile[];
+  deleted_paths: SyncDeletedPath[];
+}
+
+// skipped_paths is optional in the type even though the current backend
+// always includes it: a plugin can be updated ahead of its backend, and a
+// backend predating data-file sync returns a response with no such key at
+// all. Making it required wouldn't make it present at runtime — it would
+// just delete the type-level reminder, at the one call site that needs it,
+// that the field can be absent. seq is present only for native repos, where
+// commit_sha is the same number as a string.
+export interface SyncResult {
+  commit_sha: string;
+  seq?: number;
+  note_keys?: Record<string, string>;
+  skipped_paths?: SkippedDataFile[];
 }
 
 /** URL-encode each path segment so Cyrillic/spaces survive routing intact. */
@@ -111,6 +142,9 @@ export class BackendClient {
       const msg = (body as { error?: string })?.error ?? `HTTP ${resp.status}`;
       const err = new Error(msg);
       (err as any).status = resp.status;
+      // The full JSON error body, for callers that need more than the
+      // message (e.g. the conflicting paths of a sync 409).
+      (err as any).body = body;
       throw err;
     }
     return body as T;
@@ -145,19 +179,10 @@ export class BackendClient {
     return resp.json as TokenResponse;
   }
 
-  // skipped_paths is optional in the type even though the current backend
-  // always includes it: a plugin can be updated ahead of its backend, and a
-  // backend predating data-file sync returns a response with no such key at
-  // all. Making it required wouldn't make it present at runtime — it would
-  // just delete the type-level reminder, at the one call site that needs it,
-  // that the field can be absent.
-  async sync(
-    repoId: string, files: SyncFile[], assets: SyncAsset[], deletedPaths: string[],
-    dataFiles: SyncDataFile[] = [],
-  ): Promise<{ commit_sha: string; note_keys?: Record<string, string>; skipped_paths?: SkippedDataFile[] }> {
-    const body = await gzipCompress(JSON.stringify({
-      files, assets, deleted_paths: deletedPaths, data_files: dataFiles,
-    }));
+  // A 409 (stale base_ver) rejects with .status 409 and .body
+  // {error: "conflict", paths: [...]}; nothing was written server-side.
+  async sync(repoId: string, payload: SyncPayload): Promise<SyncResult> {
+    const body = await gzipCompress(JSON.stringify(payload));
     return this.request({
       url: `${this.baseUrl}/api/repos/${repoId}/sync`,
       method: 'POST',

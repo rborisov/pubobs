@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, Setting, Notice, AbstractInputSuggest, TFolder } from 'obsidian';
 import type PubObsPlugin from './main';
 import type { RepoInfo } from './types';
+import { showsGitCredentialUI } from './versioning';
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
   constructor(app: App, inputEl: HTMLInputElement) {
@@ -116,8 +117,9 @@ export class PubObsSettingTab extends PluginSettingTab {
 
       }
 
-      // Git credentials are grouped by git provider (host), not by repo:
-      // one token typically covers every repo on the same host. Rendered
+      // Git credentials (git-backed repos only) are grouped by git provider
+      // (host), not by repo: one token typically covers every repo on the
+      // same host. Rendered
       // asynchronously because it needs each repo's remote URL from the
       // backend. Tokens live only in the render closure — never in
       // this.plugin.settings / saveData, and the backend never returns a
@@ -160,6 +162,9 @@ export class PubObsSettingTab extends PluginSettingTab {
     const byHost = new Map<string, { repoId: string; repoName: string }[]>();
     for (const r of repos) {
       if (!mapped.has(r.id)) continue;
+      // Native repos have no git remote or credential; a host whose mapped
+      // repos are all native gets no credential section at all.
+      if (!showsGitCredentialUI(r.content_backend)) continue;
       const host = hostOf(r.remote_url);
       const list = byHost.get(host) ?? [];
       list.push({ repoId: r.id, repoName: mappings[r.id].repoName });

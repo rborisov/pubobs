@@ -25,13 +25,19 @@ export interface RepoMapping {
   repoName: string;    // display name, fetched from /api/repos
   vaultFolder: string; // absolute vault path (e.g. "Notes/Published")
   subfolder: string;   // path prefix within repo (e.g. "" or "posts/")
+  // Storage backend, refreshed from /api/repos. Absent = not yet known
+  // (treated as 'git', like a server that predates the field).
+  contentBackend?: ContentBackend;
 }
+
+export type ContentBackend = 'git' | 'native';
 
 export interface RepoInfo {
   id: string;
   name: string;
   remote_url: string;
   default_branch: string;
+  content_backend?: ContentBackend; // absent on servers that predate native storage = 'git'
 }
 
 export interface TokenResponse {
