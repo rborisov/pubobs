@@ -28,7 +28,8 @@ func requireAdmin(claims *auth.AccessClaims, w http.ResponseWriter) bool {
 // than a repository location: an option ("-..."; the runner also passes "--"
 // before it), a transport-helper address ("ext::<command>", "fd::<n>": any
 // "::" before the first "/"), or one containing whitespace or control
-// characters. "" (a native repo) is valid.
+// characters. "" (a native repo) is valid. Callers trim surrounding
+// whitespace first; only embedded whitespace is rejected here.
 func validateRemoteURL(u string) error {
 	if u == "" {
 		return nil
@@ -83,6 +84,9 @@ func handleAdminCreateRepo(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "name is required")
 			return
 		}
+		// Surrounding whitespace (a pasted trailing newline) is dropped
+		// before validating, and the trimmed URL is what is stored.
+		body.RemoteURL = strings.TrimSpace(body.RemoteURL)
 		// An empty remote_url creates a native repo: no credentials, no clone,
 		// no import; content lives in the snapshot content store.
 		native := body.RemoteURL == ""
@@ -215,6 +219,7 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
+		body.RemoteURL = strings.TrimSpace(body.RemoteURL)
 		if err := validateRemoteURL(body.RemoteURL); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
