@@ -49,11 +49,39 @@ export function buildSyncPayload(input: SyncPayloadInput): SyncPayload {
 
 const MAX_LISTED_CONFLICTS = 5;
 
-export function conflictNoticeText(repoName: string, paths: string[]): string {
+function listPaths(paths: string[]): string {
   const listed = paths.slice(0, MAX_LISTED_CONFLICTS).join(', ');
   const rest = paths.length > MAX_LISTED_CONFLICTS ? ` and ${paths.length - MAX_LISTED_CONFLICTS} more` : '';
-  return `PubObs: the server has newer changes to ${paths.length} file(s) in "${repoName}": ${listed}${rest}. ` +
+  return listed + rest;
+}
+
+export function conflictNoticeText(repoName: string, paths: string[]): string {
+  return `PubObs: the server has newer changes to ${paths.length} file(s) in "${repoName}": ${listPaths(paths)}. ` +
     'Nothing was pushed and no local file was changed; sync again to pull the server versions.';
+}
+
+/** Extension of the sibling file a "both changed" conflict saves the server version to. */
+export const CONFLICT_COPY_EXTENSION = 'pubobs-conflict';
+
+/**
+ * Vault path of the conflict copy for `vaultPath` at server ver `ver`:
+ * "<original filename>.server-<first 7 of ver>.pubobs-conflict". The
+ * extension is neither "md" nor a valid data-file extension (it has a
+ * hyphen, which parseDataFileExtensions drops), so it is never synced.
+ */
+export function conflictCopyPath(vaultPath: string, ver: string): string {
+  return `${vaultPath}.server-${ver.slice(0, 7)}.${CONFLICT_COPY_EXTENSION}`;
+}
+
+export function bothChangedNoticeText(repoName: string, paths: string[]): string {
+  return `PubObs: ${paths.length} file(s) in "${repoName}" changed both here and on the server: ${listPaths(paths)}. ` +
+    `The server's version was saved next to each as "<name>.server-<version>.${CONFLICT_COPY_EXTENSION}", and your ` +
+    'local version will be published on this sync (the server keeps the overwritten version in its history, so nothing is lost).';
+}
+
+export function restoredNoticeText(repoName: string, paths: string[]): string {
+  return `PubObs: restored ${paths.length} file(s) in "${repoName}" that were deleted here but changed on the server since: ` +
+    `${listPaths(paths)}.`;
 }
 
 /**
