@@ -190,11 +190,13 @@ func serveAddComment(w http.ResponseWriter, r *http.Request, deps *Deps, claims 
 		return
 	}
 
-	repo, err := deps.Store.GetRepo(r.Context(), repoID)
-	if err != nil || repo == nil {
-		writeError(w, http.StatusNotFound, "repo not found")
+	// A git comment pushes to the remote, so it is in flight against an
+	// import like a sync (503 while migrating); route by the re-read row.
+	repo, end, ok := beginRepoWrite(w, r, deps, repoID)
+	if !ok {
 		return
 	}
+	defer end()
 
 	// Native writes create the companion file server-side, so the path must
 	// name an existing note: a reader must not be able to mint arbitrary

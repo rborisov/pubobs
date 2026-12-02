@@ -1,8 +1,11 @@
 package api
 
 import (
+	"net/http"
 	"sync"
 	"time"
+
+	"github.com/pubobs/backend/internal/model"
 )
 
 // repoLockSet is the per-repo migration lock (spec §5.4). Syncs register as
@@ -110,3 +113,31 @@ func (ls *repoLockSet) IsLocked(repoID string) bool {
 // store (spec §5.4). Syncs to a held repo are refused with 503 so the import
 // cannot miss a write that lands after its clone.
 var migratingRepos repoLockSet
+
+// afterRepoWriteBegin, if set (tests only), runs right after a repo write
+// registers in flight and before it re-reads the repo row.
+var afterRepoWriteBegin func(repoID string)
+
+// beginRepoWrite registers a repo write (sync, comment) as in flight for the
+// rest of the handler and returns the repo row re-read after registering, so
+// the caller routes by the backend the repo has now: a row loaded earlier may
+// predate an import's flip to native, and a write routed by it would go to
+// git and be lost. While the repo is migrating it answers 503 and ok is false;
+// otherwise the caller must defer end().
+func beginRepoWrite(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) (repo *model.Repo, end func(), ok bool) {
+	end, ok = migratingRepos.Begin(repoID)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "repo is migrating")
+		return nil, nil, false
+	}
+	if afterRepoWriteBegin != nil {
+		afterRepoWriteBegin(repoID)
+	}
+	repo, err := deps.Store.GetRepo(r.Context(), repoID)
+	if err != nil || repo == nil {
+		end()
+		writeError(w, http.StatusNotFound, "repo not found")
+		return nil, nil, false
+	}
+	return repo, end, true
+}

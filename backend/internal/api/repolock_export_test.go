@@ -38,3 +38,11 @@ func SetImportLockWait(d time.Duration) (restore func()) {
 	importLockWait = d
 	return func() { importLockWait = old }
 }
+
+// SetAfterRepoWriteBeginHook installs f as the hook run after a repo write's
+// Begin and before its repo re-read.
+func SetAfterRepoWriteBeginHook(f func(repoID string)) (restore func()) {
+	old := afterRepoWriteBegin
+	afterRepoWriteBegin = f
+	return func() { afterRepoWriteBegin = old }
+}

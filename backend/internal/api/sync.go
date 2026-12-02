@@ -94,21 +94,13 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		// An import from git into the native store is running for this repo
 		// (spec §5.4): refuse writes in both modes until it finishes. A sync
 		// that gets past Begin is in flight for the rest of the handler, and
-		// an import waits for it to end before cloning.
-		endSync, ok := migratingRepos.Begin(repoID)
+		// an import waits for it to end before cloning. Routing below uses
+		// the repo row re-read after Begin.
+		repo, endSync, ok := beginRepoWrite(w, r, deps, repoID)
 		if !ok {
-			writeError(w, http.StatusServiceUnavailable, "repo is migrating")
 			return
 		}
 		defer endSync()
-		// Re-read the repo now that it cannot change backend under us: an
-		// import may have flipped it to native after the lookup above, and
-		// a sync routed by that stale row would write to git and be lost.
-		repo, err = deps.Store.GetRepo(r.Context(), repoID)
-		if err != nil || repo == nil {
-			writeError(w, http.StatusNotFound, "repo not found")
-			return
-		}
 
 		native := repo.ContentBackend == contentBackendNative
 

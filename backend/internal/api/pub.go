@@ -668,6 +668,14 @@ func handlePubPostComment(deps *Deps) http.HandlerFunc {
 
 		name, email, userID := resolveCommenter(r, deps, body.AuthorName)
 
+		// A git comment pushes to the remote, so it is in flight against an
+		// import like a sync (503 while migrating); route by the re-read row.
+		repo, end, ok := beginRepoWrite(w, r, deps, repoID)
+		if !ok {
+			return
+		}
+		defer end()
+
 		if repo.ContentBackend == contentBackendNative {
 			authorID := userID
 			if authorID == "" {
