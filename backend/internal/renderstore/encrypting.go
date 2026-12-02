@@ -57,7 +57,13 @@ func (e *EncryptingStore) Read(repoID, notePath string) ([]byte, error) {
 		return nil, errors.New("encrypting store: ciphertext too short")
 	}
 	nonce, ct := ciphertext[:nonceSize], ciphertext[nonceSize:]
-	return gcm.Open(nil, nonce, ct, nil)
+	plain, err := gcm.Open(nil, nonce, ct, nil)
+	if err == nil && plain == nil {
+		// An existing but empty object: Open returns nil for empty
+		// plaintext, which callers would read as "not found".
+		plain = []byte{}
+	}
+	return plain, err
 }
 
 func (e *EncryptingStore) Delete(repoID, notePath string) error {

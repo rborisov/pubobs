@@ -966,3 +966,21 @@ func TestCommit_forceHonouredOnRetry(t *testing.T) {
 		t.Fatalf("x.css = %q", got)
 	}
 }
+
+// An empty file is a legitimate repo file (e.g. .gitkeep). The encrypting
+// store hands empty plaintext back as nil, which must not read as "missing".
+func TestCommit_emptyFileRoundTrips(t *testing.T) {
+	e := newEnv(t)
+	seq := mustCommit(t, e.s, []Change{{Path: ".gitkeep", Content: []byte{}}, {Path: "a.md", Content: []byte("a")}})
+	b, ref, err := e.s.ReadFile(ctx, "r1", seq, ".gitkeep")
+	if err != nil {
+		t.Fatalf("ReadFile empty file: %v", err)
+	}
+	if b == nil || len(b) != 0 || ref.Size != 0 || ref.Ver != GitBlobSHA(nil) {
+		t.Fatalf("got %q (nil=%v), ref %+v", b, b == nil, ref)
+	}
+	var buf bytes.Buffer
+	if err := e.s.Export(ctx, "r1", 0, &buf); err != nil {
+		t.Fatalf("Export with empty file: %v", err)
+	}
+}
