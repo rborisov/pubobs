@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -436,6 +437,9 @@ func resolveNoteHTML(ctx context.Context, deps *Deps, repo *model.Repo, notePath
 		if native {
 			var data []byte
 			data, err = readNativeFile(ctx, deps, repoID, notePath)
+			if err != nil && !errors.Is(err, contentstore.ErrNotFound) {
+				log.Printf("[pubobs] note fallback %s: read %q from the content store: %v", repoID, notePath, err)
+			}
 			md = string(data)
 		} else {
 			md, err = readNoteMarkdownFromGit(ctx, deps, repo, notePath)

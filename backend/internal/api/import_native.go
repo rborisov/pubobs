@@ -382,9 +382,10 @@ const importTempPrefix = "pubobs-import-"
 // .git/config, the credentialed remote URL. Only real directories directly
 // under dir are removed: symlinks (and anything else not matching the
 // prefix) are never followed or touched. A missing dir is not an error. It
-// returns how many directories were removed; it is meant for boot, when no
-// import of this process is running (an import is bounded by
-// importTimeout, well under the age used at boot).
+// returns how many directories were removed. It is safe only because it runs
+// at boot of the single server process, before any import can start: no
+// matching directory can then belong to a live import. maxAge is an extra
+// margin, not what makes it safe.
 func SweepStaleImportTemps(dir string, maxAge time.Duration) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {

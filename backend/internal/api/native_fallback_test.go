@@ -1,8 +1,11 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -95,4 +98,25 @@ func TestImport_evictsStaleCloneAfterFlip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "native", repoBackend(t, deps, "g1"))
 	require.False(t, deps.Cache.IsCloned("g1"), "the stale git clone is evicted after the flip")
+}
+
+// A content-store failure on the native note fallback is logged (with the
+// repo id), not silently reported as render_pending.
+func TestPubGetNote_nativeContentErrorIsLogged(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+	require.NoError(t, deps.Store.SetRepoAllowGuest(ctx, "r1", true))
+	nativeNote(t, deps, "n.md", "# hi\n")
+	deps.Content = func(context.Context, string) (*contentstore.Store, error) {
+		return nil, errors.New("content backend down")
+	}
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+
+	rr := pubGet(t, deps, "/pub/r1/notes/n.md")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), `"render_pending":true`)
+	require.Contains(t, buf.String(), "r1")
+	require.Contains(t, buf.String(), "content backend down")
 }
