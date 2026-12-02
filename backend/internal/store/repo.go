@@ -28,7 +28,7 @@ func (s *Store) GetRepo(ctx context.Context, id string) (*model.Repo, error) {
 		SELECT id, name, remote_url, encrypted_creds, default_branch,
 		       local_path, cloned_at, last_used_at, created_at, allow_guest,
 		       storage_destination_id, migration_status, migration_total, migration_done,
-		       owner_user_id, strict_credentials
+		       owner_user_id, strict_credentials, content_backend
 		FROM repos WHERE id=?`, id)
 	return scanRepo(row)
 }
@@ -38,7 +38,7 @@ func (s *Store) ListRepos(ctx context.Context) ([]*model.Repo, error) {
 		SELECT id, name, remote_url, encrypted_creds, default_branch,
 		       local_path, cloned_at, last_used_at, created_at, allow_guest,
 		       storage_destination_id, migration_status, migration_total, migration_done,
-		       owner_user_id, strict_credentials
+		       owner_user_id, strict_credentials, content_backend
 		FROM repos ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func (s *Store) getReposByIDs(ctx context.Context, ids []string) ([]*model.Repo,
 		SELECT id, name, remote_url, encrypted_creds, default_branch,
 		       local_path, cloned_at, last_used_at, created_at, allow_guest,
 		       storage_destination_id, migration_status, migration_total, migration_done,
-		       owner_user_id, strict_credentials
+		       owner_user_id, strict_credentials, content_backend
 		FROM repos WHERE id IN (%s) ORDER BY name`, strings.Join(placeholders, ",")), args...)
 	if err != nil {
 		return nil, err
@@ -133,7 +133,7 @@ func (s *Store) ListStaleRepos(ctx context.Context, cutoff time.Time) ([]*model.
 		SELECT id, name, remote_url, encrypted_creds, default_branch,
 		       local_path, cloned_at, last_used_at, created_at, allow_guest,
 		       storage_destination_id, migration_status, migration_total, migration_done,
-		       owner_user_id, strict_credentials
+		       owner_user_id, strict_credentials, content_backend
 		FROM repos WHERE local_path IS NOT NULL AND last_used_at < ?`, cutoff)
 	if err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func scanRepo(row scanner) (*model.Repo, error) {
 		&r.ID, &r.Name, &r.RemoteURL, &r.EncryptedCreds, &r.DefaultBranch,
 		&localPath, &clonedAt, &lastUsedAt, &r.CreatedAt, &allowGuest,
 		&destID, &r.MigrationStatus, &r.MigrationTotal, &r.MigrationDone,
-		&ownerUserID, &strictCredentials,
+		&ownerUserID, &strictCredentials, &r.ContentBackend,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

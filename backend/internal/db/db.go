@@ -145,5 +145,30 @@ func Open(dsn string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate repo_user_credentials: %w", err)
 	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS repo_snapshots (
+			repo_id        TEXT NOT NULL,
+			seq            INTEGER NOT NULL,
+			parent_seq     INTEGER NOT NULL DEFAULT 0,
+			author_user_id TEXT NOT NULL DEFAULT '',
+			message        TEXT NOT NULL DEFAULT '',
+			file_count     INTEGER NOT NULL DEFAULT 0,
+			created_at     TIMESTAMP NOT NULL,
+			UNIQUE (repo_id, seq)
+		)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate repo_snapshots: %w", err)
+	}
+	for _, alter := range []string{
+		`ALTER TABLE repos ADD COLUMN content_backend TEXT NOT NULL DEFAULT 'git'`,
+		`ALTER TABLE note_snapshots ADD COLUMN seq INTEGER`,
+	} {
+		if _, err := db.Exec(alter); err != nil {
+			if !strings.Contains(err.Error(), "duplicate column name") {
+				db.Close()
+				return nil, fmt.Errorf("migrate native repo storage columns: %w", err)
+			}
+		}
+	}
 	return db, nil
 }

@@ -1,0 +1,102 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/pubobs/backend/internal/model"
+)
+
+// ErrSeqTaken is returned by AppendSnapshot when the (repo, seq) pair exists.
+var ErrSeqTaken = model.ErrSeqTaken
+
+// SnapshotHead returns the highest recorded seq for a repo, or 0 if none.
+func (s *Store) SnapshotHead(ctx context.Context, repoID string) (int64, error) {
+	var head int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(seq), 0) FROM repo_snapshots WHERE repo_id=?`, repoID).Scan(&head)
+	if err != nil {
+		return 0, fmt.Errorf("snapshot head: %w", err)
+	}
+	return head, nil
+}
+
+// AppendSnapshot records a snapshot, returning ErrSeqTaken if its seq exists.
+func (s *Store) AppendSnapshot(ctx context.Context, row model.SnapshotRow) error {
+	if row.CreatedAt.IsZero() {
+		row.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO repo_snapshots (repo_id, seq, parent_seq, author_user_id, message, file_count, created_at)
+		VALUES (?,?,?,?,?,?,?)`,
+		row.RepoID, row.Seq, row.ParentSeq, row.AuthorUserID, row.Message, row.FileCount, row.CreatedAt)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrSeqTaken
+		}
+		return fmt.Errorf("append snapshot: %w", err)
+	}
+	return nil
+}
+
+// ListSnapshots returns snapshots newest first. beforeSeq > 0 restricts to
+// seq < beforeSeq (pagination); 0 means from the head.
+func (s *Store) ListSnapshots(ctx context.Context, repoID string, limit int, beforeSeq int64) ([]model.SnapshotRow, error) {
+	q := `SELECT repo_id, seq, parent_seq, author_user_id, message, file_count, created_at
+		FROM repo_snapshots WHERE repo_id=?`
+	args := []any{repoID}
+	if beforeSeq > 0 {
+		q += ` AND seq < ?`
+		args = append(args, beforeSeq)
+	}
+	q += ` ORDER BY seq DESC`
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list snapshots: %w", err)
+	}
+	defer rows.Close()
+	var out []model.SnapshotRow
+	for rows.Next() {
+		var r model.SnapshotRow
+		if err := rows.Scan(&r.RepoID, &r.Seq, &r.ParentSeq, &r.AuthorUserID, &r.Message, &r.FileCount, &r.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan snapshot: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SetContentBackend switches a repo's content backend ("git" | "s3").
+func (s *Store) SetContentBackend(ctx context.Context, repoID, backend string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE repos SET content_backend=? WHERE id=?`, backend, repoID)
+	return err
+}
+
+// ListReposByBackend lists repos using the given content backend.
+func (s *Store) ListReposByBackend(ctx context.Context, backend string) ([]*model.Repo, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, remote_url, encrypted_creds, default_branch,
+		       local_path, cloned_at, last_used_at, created_at, allow_guest,
+		       storage_destination_id, migration_status, migration_total, migration_done,
+		       owner_user_id, strict_credentials, content_backend
+		FROM repos WHERE content_backend=? ORDER BY name`, backend)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*model.Repo
+	for rows.Next() {
+		r, err := scanRepo(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

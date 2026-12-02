@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 type User struct {
 	ID              string    `json:"id"`
@@ -49,6 +52,23 @@ type Repo struct {
 
 	OwnerUserID       *string // nil = no designated owner
 	StrictCredentials bool
+
+	ContentBackend string // "git" | "s3"
+}
+
+// ErrSeqTaken is returned when a snapshot seq is already recorded for a repo.
+var ErrSeqTaken = errors.New("snapshot seq already taken")
+
+// SnapshotRow is one entry in a repo's snapshot index. AuthorUserID is free
+// text: a user id, or "guest:<name>" for anonymous commenters.
+type SnapshotRow struct {
+	RepoID       string
+	Seq          int64
+	ParentSeq    int64
+	AuthorUserID string
+	Message      string
+	FileCount    int
+	CreatedAt    time.Time
 }
 
 type RepoAccess struct {
