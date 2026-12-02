@@ -36,6 +36,10 @@ function btn(text: string, variant: 'primary' | 'ghost' | 'link'): HTMLButtonEle
   return b;
 }
 
+function errStatus(e: unknown): number | undefined {
+  return (e as { status?: number }).status;
+}
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -155,9 +159,17 @@ export function openMigrateDialog(repo: { id: string; name: string }, onDone: ()
   footer.appendChild(confirmBtn);
   dlg.appendChild(footer);
 
-  const close = (): void => overlay.remove();
-  let finished = false;
-  cancelBtn.addEventListener('click', () => { close(); if (finished) onDone(); });
+  // The caller's view must refresh after a success, and after any failure
+  // that may have left the server in a changed state (timeout, 5xx, 409...),
+  // but not after a plain request-validation error (400).
+  const onHashChange = (): void => overlay.remove();
+  const close = (): void => {
+    window.removeEventListener('hashchange', onHashChange);
+    overlay.remove();
+  };
+  window.addEventListener('hashchange', onHashChange);
+  let needsRefresh = false;
+  cancelBtn.addEventListener('click', () => { close(); if (needsRefresh) onDone(); });
 
   confirmBtn.addEventListener('click', async () => {
     confirmBtn.disabled = true;
@@ -174,7 +186,7 @@ export function openMigrateDialog(repo: { id: string; name: string }, onDone: ()
     status.appendChild(row);
     try {
       const res = await migrateRepoToNative(repo.id, opts.get());
-      finished = true;
+      needsRefresh = true;
       status.innerHTML = '';
       status.style.color = '#166534';
       const ok = document.createElement('div');
@@ -193,6 +205,7 @@ export function openMigrateDialog(repo: { id: string; name: string }, onDone: ()
       status.innerHTML = '';
       status.style.color = '#b91c1c';
       status.textContent = errText(e);
+      if (errStatus(e) !== 400) needsRefresh = true;
       confirmBtn.disabled = false;
       confirmBtn.textContent = 'Try again';
       cancelBtn.disabled = false;
@@ -389,6 +402,16 @@ export function bulkMigratePanel(): HTMLElement {
         render(job);
         if (job.state !== 'running') { stop(); return; }
       } catch (e: unknown) {
+        const code = errStatus(e);
+        if (code === 404 || code === 403) {
+          // Permanent: the server lost the in-memory job (restart) or access was withdrawn.
+          stop();
+          startBtn.disabled = false;
+          opts.setDisabled(false);
+          msg.style.color = '#b91c1c';
+          msg.textContent = 'The migration job is no longer known to the server; check the repository list.';
+          return;
+        }
         // Transient failure: keep polling, but say so.
         msg.style.color = '#b91c1c';
         msg.textContent = `Status check failed (${errText(e)}); retrying…`;

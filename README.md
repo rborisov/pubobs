@@ -311,9 +311,11 @@ How it differs from a git-remote repository:
 In the admin UI choose **+ New repo**, enter a name and **leave the remote URL
 empty**. With a remote URL the repo is created as a git-remote repo, as before.
 
-The Obsidian plugin must be **0.4.0 or newer** to sync native repos. Older
-plugins are accepted unchecked for one release and rejected after that, so
-update the plugin on every device.
+Use Obsidian plugin **0.4.0 or newer** (the first version that tracks file
+versions, per `obsidian-plugin/manifest.json`) for native repos. The server
+does **not** reject older plugins: their syncs are accepted *without* conflict
+checking and can silently overwrite concurrent edits made on another device.
+Upgrade the plugin on every device.
 
 ### Migrating an existing git repository
 
@@ -400,7 +402,7 @@ scp /tmp/pubobs-*.db .env you@backup-host:pubobs-backup/
 Repeat after changes (the key is generated once on first boot and does not
 change, but the database does). If you use local content storage also back up
 `data/content/` (it must be on a persistent volume such as
-`./data/content:/data/content`), and the `renders/` and `assets/` data as you
+`./data/content:/data/content`, which the shipped docker-compose.yml and installer set up), and the `renders/` and `assets/` data as you
 did before. Content stored in S3 is covered by your S3 provider's own
 durability and backups.
 

@@ -242,7 +242,7 @@ build_app() {
 
 start_containers() {
   info "Preparing data directories..."
-  mkdir -p "$BACKEND_DIR/data/db" "$BACKEND_DIR/data/repos" "$BACKEND_DIR/data/renders" "$BACKEND_DIR/data/assets"
+  mkdir -p "$BACKEND_DIR/data/db" "$BACKEND_DIR/data/repos" "$BACKEND_DIR/data/renders" "$BACKEND_DIR/data/assets" "$BACKEND_DIR/data/content"
   # The container has run as root (not a uid-1000 non-root user) since the
   # self-update work landed — see the Dockerfile's note on why. Owning this
   # volume as root keeps it consistent with the process UID that actually
@@ -264,7 +264,7 @@ start_containers() {
 
 restart_containers() {
   info "Restarting containers..."
-  mkdir -p "$BACKEND_DIR/data/db" "$BACKEND_DIR/data/repos" "$BACKEND_DIR/data/renders" "$BACKEND_DIR/data/assets"
+  mkdir -p "$BACKEND_DIR/data/db" "$BACKEND_DIR/data/repos" "$BACKEND_DIR/data/renders" "$BACKEND_DIR/data/assets" "$BACKEND_DIR/data/content"
   # See start_containers' comment on why this is 0:0, not 1000:1000.
   chown -R 0:0 "$BACKEND_DIR/data"
   docker compose -f "$BACKEND_DIR/docker-compose.yml" up -d

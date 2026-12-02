@@ -150,7 +150,7 @@ async function authedFetch(input: string, init: RequestInit = {}, timeoutMs?: nu
 async function json<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
-    throw new Error((err as { error?: string }).error ?? `HTTP ${resp.status}`);
+    throw Object.assign(new Error((err as { error?: string }).error ?? `HTTP ${resp.status}`), { status: resp.status });
   }
   return resp.json() as Promise<T>;
 }

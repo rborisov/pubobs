@@ -11,6 +11,7 @@ services:
       - ./data/repos:/data/repos
       - ./data/renders:/data/renders
       - ./data/assets:/data/assets
+      - ./data/content:/data/content
       # Lets the in-app self-updater (internal/api/update.go) apply files
       # into the live install dir and drive `docker compose up -d --build`
       # against the *host's* Docker daemon from inside this container — see
