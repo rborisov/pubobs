@@ -63,3 +63,22 @@ func TestRepoDefaultsToGitBackend(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 }
+
+func TestStoreDeleteRepoSnapshots(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"r1", "r2"} {
+		_, err := s.CreateRepo(ctx, id, id, "", "", "main")
+		require.NoError(t, err)
+		require.NoError(t, s.AppendSnapshot(ctx, model.SnapshotRow{RepoID: id, Seq: 1, AuthorUserID: "u", Message: "m"}))
+		require.NoError(t, s.AppendSnapshot(ctx, model.SnapshotRow{RepoID: id, Seq: 2, ParentSeq: 1, AuthorUserID: "u", Message: "m"}))
+	}
+	require.NoError(t, s.DeleteRepoSnapshots(ctx, "r1"))
+	head, err := s.SnapshotHead(ctx, "r1")
+	require.NoError(t, err)
+	require.Equal(t, int64(0), head)
+	head, err = s.SnapshotHead(ctx, "r2")
+	require.NoError(t, err)
+	require.Equal(t, int64(2), head)
+	require.NoError(t, s.DeleteRepoSnapshots(ctx, "nope")) // no rows: not an error
+}

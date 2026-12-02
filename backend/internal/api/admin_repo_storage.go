@@ -37,6 +37,10 @@ func handleAdminAssignRepoStorage(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "repo not found")
 			return
 		}
+		if repo.ContentBackend == contentBackendNative {
+			writeError(w, http.StatusConflict, "native repos keep their storage destination in v1")
+			return
+		}
 		if repo.MigrationStatus == "running" {
 			writeError(w, http.StatusConflict, "a migration is already running for this repo")
 			return

@@ -49,23 +49,38 @@ func handleAdminCreateRepo(deps *Deps) http.HandlerFunc {
 			Password      string `json:"password"`
 			DefaultBranch string `json:"default_branch"`
 		}
-		if err := readJSON(r, &body); err != nil || body.Name == "" || body.RemoteURL == "" {
-			writeError(w, http.StatusBadRequest, "name and remote_url are required")
+		if err := readJSON(r, &body); err != nil || body.Name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
 			return
 		}
+		// An empty remote_url creates a native repo: no credentials, no clone,
+		// no import; content lives in the snapshot content store.
+		native := body.RemoteURL == ""
 		if body.DefaultBranch == "" {
 			body.DefaultBranch = "main"
 		}
-		credJSON, _ := json.Marshal(map[string]string{"username": body.Username, "password": body.Password})
-		encCreds, err := auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "encrypt creds failed")
-			return
+		encCreds := ""
+		if !native {
+			credJSON, _ := json.Marshal(map[string]string{"username": body.Username, "password": body.Password})
+			var err error
+			encCreds, err = auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "encrypt creds failed")
+				return
+			}
 		}
 		repo, err := deps.Store.CreateRepo(r.Context(), uuid.NewString(), body.Name, body.RemoteURL, encCreds, body.DefaultBranch)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "create repo failed")
 			return
+		}
+		if native {
+			if err := deps.Store.SetContentBackend(r.Context(), repo.ID, contentBackendNative); err != nil {
+				// Don't leave a half-created repo that would behave as git.
+				_ = deps.Store.DeleteRepo(r.Context(), repo.ID)
+				writeError(w, http.StatusInternalServerError, "create repo failed")
+				return
+			}
 		}
 		if err := deps.Store.SetRepoOwner(r.Context(), repo.ID, claims.UserID); err != nil {
 			log.Printf("[pubobs] set repo owner on create %s: %v", repo.ID, err)
@@ -74,6 +89,10 @@ func handleAdminCreateRepo(deps *Deps) http.HandlerFunc {
 			if err := deps.Store.GrantAccess(r.Context(), uuid.NewString(), repo.ID, "user", claims.UserID, "admin"); err != nil {
 				log.Printf("[pubobs] auto-grant admin on repo %s for user %s failed: %v", repo.ID, claims.UserID, err)
 			}
+		}
+		if native {
+			writeJSON(w, http.StatusCreated, map[string]string{"id": repo.ID, "name": repo.Name})
+			return
 		}
 		userID := claims.UserID
 		go func() {
@@ -93,6 +112,9 @@ func handleAdminImportRepo(deps *Deps) http.HandlerFunc {
 		claims := auth.ClaimsFromContext(r.Context())
 		id := chi.URLParam(r, "id")
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
+			return
+		}
+		if rejectNativeRepo(w, r, deps, id) {
 			return
 		}
 		n, err := importRepoFromGit(r.Context(), deps, id, claims.UserID)
@@ -158,6 +180,9 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
+		if (body.RemoteURL != "" || body.Username != "" || body.Password != "") && rejectNativeRepo(w, r, deps, id) {
+			return
+		}
 		credJSON, _ := json.Marshal(map[string]string{"username": body.Username, "password": body.Password})
 		encCreds, err := auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
 		if err != nil {
@@ -200,6 +225,22 @@ func handleAdminDeleteRepo(deps *Deps) http.HandlerFunc {
 		id := chi.URLParam(r, "id")
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
 			return
+		}
+		if repo, gerr := deps.Store.GetRepo(r.Context(), id); gerr == nil && repo != nil && repo.ContentBackend == contentBackendNative {
+			// Content first: on failure keep every DB row so the delete can be retried.
+			cs, cerr := nativeContent(r.Context(), deps, id)
+			if cerr == nil {
+				cerr = cs.DeleteRepo(r.Context(), id)
+			}
+			if cerr != nil {
+				log.Printf("[pubobs] delete native content for %s: %v", id, cerr)
+				writeError(w, http.StatusBadGateway, "delete repo content failed")
+				return
+			}
+			if err := deps.Store.DeleteRepoSnapshots(r.Context(), id); err != nil {
+				writeError(w, http.StatusInternalServerError, "delete repo failed")
+				return
+			}
 		}
 		if deps.Cache != nil {
 			deps.Cache.Evict(id)

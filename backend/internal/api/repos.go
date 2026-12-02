@@ -51,6 +51,7 @@ func handleListRepos(deps *Deps) http.HandlerFunc {
 			OwnerUserID          *string `json:"owner_user_id"`
 			OwnerEmail           *string `json:"owner_email"`
 			StrictCredentials    bool    `json:"strict_credentials"`
+			ContentBackend       string  `json:"content_backend"`
 		}
 		// Resolve owner emails once per distinct owner for the list's Owner
 		// column, so the UI needn't load the full user directory to show them.
@@ -84,7 +85,7 @@ func handleListRepos(deps *Deps) http.HandlerFunc {
 			// normal sync/browse/import paths (gitcache.Cache clones lazily
 			// straight to disk), so it would always read as "not cloned" here.
 			isCloned := false
-			if deps.Cache != nil {
+			if deps.Cache != nil && repo.ContentBackend != contentBackendNative {
 				isCloned = deps.Cache.IsCloned(repo.ID)
 			}
 			out[i] = repoResp{
@@ -94,6 +95,7 @@ func handleListRepos(deps *Deps) http.HandlerFunc {
 				StorageDestinationID: repo.StorageDestinationID, MigrationStatus: repo.MigrationStatus,
 				OwnerUserID: repo.OwnerUserID, OwnerEmail: ownerEmail,
 				StrictCredentials: repo.StrictCredentials,
+				ContentBackend:    repo.ContentBackend,
 			}
 		}
 		writeJSON(w, http.StatusOK, out)

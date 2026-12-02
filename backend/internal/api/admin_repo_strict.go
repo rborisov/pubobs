@@ -14,6 +14,9 @@ func handleAdminSetRepoStrictCredentials(deps *Deps) http.HandlerFunc {
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
 			return
 		}
+		if rejectNativeRepo(w, r, deps, id) {
+			return
+		}
 		var body struct {
 			Strict bool `json:"strict"`
 		}

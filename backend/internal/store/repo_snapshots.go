@@ -100,3 +100,11 @@ func (s *Store) ListReposByBackend(ctx context.Context, backend string) ([]*mode
 	}
 	return out, rows.Err()
 }
+
+// DeleteRepoSnapshots removes every snapshot index row of a repo.
+func (s *Store) DeleteRepoSnapshots(ctx context.Context, repoID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM repo_snapshots WHERE repo_id=?`, repoID); err != nil {
+		return fmt.Errorf("delete repo snapshots: %w", err)
+	}
+	return nil
+}

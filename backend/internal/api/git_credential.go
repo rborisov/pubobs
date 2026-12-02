@@ -8,12 +8,26 @@ import (
 	"github.com/pubobs/backend/internal/auth"
 )
 
+// rejectNativeRepo writes a 400 and returns true when repoID is a native repo:
+// git credentials and remote settings do not apply to it.
+func rejectNativeRepo(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) bool {
+	repo, err := deps.Store.GetRepo(r.Context(), repoID)
+	if err == nil && repo != nil && repo.ContentBackend == contentBackendNative {
+		writeError(w, http.StatusBadRequest, "git credentials do not apply to native repos")
+		return true
+	}
+	return false
+}
+
 func handleSetGitCredential(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.ClaimsFromContext(r.Context())
 		repoID := chi.URLParam(r, "id")
 		if err := requireRepoRole(r.Context(), deps, claims, repoID, "editor"); err != nil {
 			writeError(w, http.StatusForbidden, "editor role required")
+			return
+		}
+		if rejectNativeRepo(w, r, deps, repoID) {
 			return
 		}
 		var body struct {
@@ -46,6 +60,9 @@ func handleVerifyGitCredential(deps *Deps) http.HandlerFunc {
 		repoID := chi.URLParam(r, "id")
 		if err := requireRepoRole(r.Context(), deps, claims, repoID, "editor"); err != nil {
 			writeError(w, http.StatusForbidden, "editor role required")
+			return
+		}
+		if rejectNativeRepo(w, r, deps, repoID) {
 			return
 		}
 		repo, err := deps.Store.GetRepo(r.Context(), repoID)
@@ -98,6 +115,9 @@ func handleGetGitCredential(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "editor role required")
 			return
 		}
+		if rejectNativeRepo(w, r, deps, repoID) {
+			return
+		}
 		_, configured, err := deps.Store.GetUserCredentialSecret(r.Context(), repoID, claims.UserID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "lookup failed")
@@ -127,6 +147,9 @@ func handleDeleteGitCredential(deps *Deps) http.HandlerFunc {
 		repoID := chi.URLParam(r, "id")
 		if err := requireRepoRole(r.Context(), deps, claims, repoID, "editor"); err != nil {
 			writeError(w, http.StatusForbidden, "editor role required")
+			return
+		}
+		if rejectNativeRepo(w, r, deps, repoID) {
 			return
 		}
 		if err := deps.Store.DeleteUserCredential(r.Context(), repoID, claims.UserID); err != nil {
