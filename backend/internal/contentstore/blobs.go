@@ -1,9 +1,11 @@
 package contentstore
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -52,11 +54,9 @@ func (b *blobIO) putBlob(repoID string, content []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	existing, err := b.rs.Read(repoID, key)
-	if err != nil {
-		return "", err
-	}
-	if existing != nil {
+	// Skip the write only when the stored blob reads back intact. A read or
+	// decrypt error means it cannot be trusted, so it is rewritten.
+	if existing, err := b.rs.Read(repoID, key); err == nil && existing != nil {
 		return h, nil
 	}
 	if err := b.rs.Write(repoID, key, content); err != nil {
@@ -80,17 +80,75 @@ func (b *blobIO) getBlob(repoID, sha string) ([]byte, error) {
 	return data, nil
 }
 
+// errManifestExists is returned by putManifest when a different manifest
+// is already stored at that seq (or the stored one cannot be read).
+var errManifestExists = errors.New("contentstore: a different manifest exists at this seq")
+
+// marshalManifest encodes m with Files sorted and never null, without
+// touching the caller's slice.
+func marshalManifest(m *Manifest) ([]byte, error) {
+	cp := *m
+	cp.Files = append([]FileRef{}, m.Files...)
+	cp.sortFiles()
+	return json.Marshal(&cp)
+}
+
+// putManifest writes m at snapshots/<seq>.json but never silently replaces
+// a different snapshot: if a manifest already exists at that seq it
+// succeeds only when the stored bytes equal what would be written (an
+// idempotent retry) and otherwise returns errManifestExists. A stored
+// manifest that cannot be read also yields errManifestExists. Replacing an
+// unindexed (orphan) manifest is the caller's decision, via writeManifest.
 func (b *blobIO) putManifest(repoID string, m *Manifest) error {
 	key, err := manifestKey(m.Seq)
 	if err != nil {
 		return err
 	}
-	m.sortFiles()
-	data, err := json.Marshal(m)
+	data, err := marshalManifest(m)
+	if err != nil {
+		return err
+	}
+	existing, err := b.rs.Read(repoID, key)
+	if err != nil {
+		return fmt.Errorf("%w (seq %d unreadable: %v)", errManifestExists, m.Seq, err)
+	}
+	if existing != nil {
+		if bytes.Equal(existing, data) {
+			return nil
+		}
+		return fmt.Errorf("%w (seq %d)", errManifestExists, m.Seq)
+	}
+	return b.rs.Write(repoID, key, data)
+}
+
+// writeManifest writes m unconditionally. Only for replacing a manifest the
+// index proves is uncommitted.
+func (b *blobIO) writeManifest(repoID string, m *Manifest) error {
+	key, err := manifestKey(m.Seq)
+	if err != nil {
+		return err
+	}
+	data, err := marshalManifest(m)
 	if err != nil {
 		return err
 	}
 	return b.rs.Write(repoID, key, data)
+}
+
+func (b *blobIO) deleteManifest(repoID string, seq int64) error {
+	key, err := manifestKey(seq)
+	if err != nil {
+		return err
+	}
+	return b.rs.Delete(repoID, key)
+}
+
+func (b *blobIO) deleteBlob(repoID, sha string) error {
+	key, err := blobKey(sha)
+	if err != nil {
+		return err
+	}
+	return b.rs.Delete(repoID, key)
 }
 
 func (b *blobIO) getManifest(repoID string, seq int64) (*Manifest, error) {
@@ -103,11 +161,14 @@ func (b *blobIO) getManifest(repoID string, seq int64) (*Manifest, error) {
 		return nil, err
 	}
 	if data == nil {
-		return nil, fmt.Errorf("contentstore: manifest %d not found", seq)
+		return nil, fmt.Errorf("%w: manifest %d", ErrNotFound, seq)
 	}
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
+	}
+	if m.Files == nil {
+		m.Files = []FileRef{}
 	}
 	m.sortFiles()
 	return &m, nil
