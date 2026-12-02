@@ -1,7 +1,40 @@
 package api
 
+import (
+	"context"
+	"time"
+)
+
 // MigratingRepos exposes the package's migration write-lock to api_test.
 var MigratingRepos = &migratingRepos
 
 // CommentStripe exposes the comment lock striping to api_test.
 func CommentStripe(repoID, path string) any { return commentStripe(repoID, path) }
+
+// ImportToNative exposes importToNative to api_test.
+func ImportToNative(ctx context.Context, deps *Deps, repoID string, opts ImportOpts) (ImportResult, error) {
+	return importToNative(ctx, deps, repoID, opts)
+}
+
+// SetImportAfterCommitHook installs f as the hook run after each import
+// attempt's commit and before its verification; the returned func restores
+// the previous hook.
+func SetImportAfterCommitHook(f func(attempt int)) (restore func()) {
+	old := importAfterCommitHook
+	importAfterCommitHook = f
+	return func() { importAfterCommitHook = old }
+}
+
+// SetImportTempBase makes import clones live under dir.
+func SetImportTempBase(dir string) (restore func()) {
+	old := importTempBase
+	importTempBase = dir
+	return func() { importTempBase = old }
+}
+
+// SetImportLockWait bounds how long an import waits for in-flight syncs.
+func SetImportLockWait(d time.Duration) (restore func()) {
+	old := importLockWait
+	importLockWait = d
+	return func() { importLockWait = old }
+}

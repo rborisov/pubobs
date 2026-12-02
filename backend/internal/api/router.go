@@ -112,6 +112,7 @@ func BuildRouter(deps *Deps) http.Handler {
 		r.Put("/api/admin/repos/{id}/guest-access", handleAdminSetRepoGuestAccess(deps))
 		r.Put("/api/admin/repos/{id}/strict-credentials", handleAdminSetRepoStrictCredentials(deps))
 		r.Post("/api/admin/repos/{id}/import", handleAdminImportRepo(deps))
+		r.Post("/api/admin/repos/{id}/migrate-native", handleAdminMigrateNative(deps))
 		r.Get("/api/admin/repos/{id}/access", handleAdminListRepoAccess(deps))
 		r.Post("/api/admin/repos/{id}/access", handleAdminGrantAccess(deps))
 		r.Delete("/api/admin/repos/{id}/access/{accessID}", handleAdminRevokeAccess(deps))

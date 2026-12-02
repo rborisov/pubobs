@@ -720,12 +720,12 @@ func TestSync_nativeSkipsDiskGate(t *testing.T) {
 func TestSync_returns503WhileMigrating(t *testing.T) {
 	// native repo
 	deps := newNativeDeps(t)
-	require.True(t, api.MigratingRepos.Lock("r1"))
+	require.True(t, api.MigratingRepos.Acquire("r1", 0))
 	rr, resp := nativeSync(t, deps, `{"files":[{"path":"n.md","md_content":"x"}]}`)
 	require.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 	require.Equal(t, "repo is migrating", resp.Error)
 	require.Equal(t, int64(0), nativeHead(t, deps).Seq)
-	api.MigratingRepos.Unlock("r1")
+	api.MigratingRepos.Release("r1")
 	rr, _ = nativeSync(t, deps, `{"files":[{"path":"n.md","md_content":"x"}]}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 
@@ -735,8 +735,8 @@ func TestSync_returns503WhileMigrating(t *testing.T) {
 	gdeps.Store.UpsertUser(ctx, "u1", "alice@x.com", "Alice")
 	gdeps.Store.CreateRepo(ctx, "g1", "G", "https://x.invalid/r.git", "", "main")
 	gdeps.Store.GrantAccess(ctx, "a1", "g1", "user", "u1", "editor")
-	require.True(t, api.MigratingRepos.Lock("g1"))
-	defer api.MigratingRepos.Unlock("g1")
+	require.True(t, api.MigratingRepos.Acquire("g1", 0))
+	defer api.MigratingRepos.Release("g1")
 	req := httptest.NewRequest("POST", "/api/repos/g1/sync", strings.NewReader(`{"files":[]}`))
 	req.Header.Set("Authorization", bearerHeader(t, gdeps, "u1", "alice@x.com", false))
 	grr := httptest.NewRecorder()

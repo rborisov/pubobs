@@ -1,0 +1,150 @@
+package gitcache
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// TreeEntry is one entry of `git ls-tree -r`: Mode is git's octal mode
+// (100644/100755 regular file, 120000 symlink, 160000 gitlink), Type is
+// "blob" or "commit" (gitlink), SHA the object id, Path the raw repo path.
+type TreeEntry struct {
+	Mode string
+	Type string
+	SHA  string
+	Path string
+}
+
+// IsRegularFile reports whether e is a plain (possibly executable) file.
+func (e TreeEntry) IsRegularFile() bool {
+	return e.Type == "blob" && (e.Mode == "100644" || e.Mode == "100755")
+}
+
+// Runner returns the cache's git runner (with its configured timeouts), for
+// callers that work in their own directories, such as the native import.
+func (c *Cache) Runner() *GitRunner { return c.git }
+
+// runRaw is run() without the output trimming: it returns stdout byte for
+// byte, which file content and NUL-delimited listings need. stdin may be nil.
+func (g *GitRunner) runRaw(dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	timeout := g.localOpTimeout()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = 5 * time.Second
+	configureProcessGroup(cmd)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), gitIdentityEnv("", "", "", "")...)
+	cmd.Stdin = stdin
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("%w after %s: git %s: %v", ErrGitOpTimedOut, timeout, args[0], err)
+		}
+		return nil, fmt.Errorf("git %s: %w\n%s", args[0], err, errOut.String())
+	}
+	return out.Bytes(), nil
+}
+
+// LsTree lists every entry reachable from rev's tree, recursively, with raw
+// (unquoted) paths. Gitlinks appear as Type "commit".
+func (g *GitRunner) LsTree(dir, rev string) ([]TreeEntry, error) {
+	out, err := g.runRaw(dir, nil, "ls-tree", "-r", "-z", "--full-tree", rev)
+	if err != nil {
+		return nil, err
+	}
+	var entries []TreeEntry
+	for _, rec := range bytes.Split(out, []byte{0}) {
+		if len(rec) == 0 {
+			continue
+		}
+		// "<mode> SP <type> SP <object> TAB <path>"
+		meta, path, ok := bytes.Cut(rec, []byte{'\t'})
+		if !ok {
+			return nil, fmt.Errorf("git ls-tree: malformed entry %q", rec)
+		}
+		f := strings.Fields(string(meta))
+		if len(f) != 3 {
+			return nil, fmt.Errorf("git ls-tree: malformed entry %q", rec)
+		}
+		entries = append(entries, TreeEntry{Mode: f[0], Type: f[1], SHA: f[2], Path: string(path)})
+	}
+	return entries, nil
+}
+
+// ReadBlobs returns the raw content of each blob in shas, keyed by sha, in a
+// single `git cat-file --batch` run.
+func (g *GitRunner) ReadBlobs(dir string, shas []string) (map[string][]byte, error) {
+	out := make(map[string][]byte, len(shas))
+	if len(shas) == 0 {
+		return out, nil
+	}
+	raw, err := g.runRaw(dir, strings.NewReader(strings.Join(shas, "\n")+"\n"), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	r := bufio.NewReader(bytes.NewReader(raw))
+	for _, want := range shas {
+		header, err := r.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("git cat-file: reading header for %s: %w", want, err)
+		}
+		// "<sha> <type> <size>\n", or "<sha> missing\n"
+		f := strings.Fields(header)
+		if len(f) != 3 || f[0] != want || f[1] != "blob" {
+			return nil, fmt.Errorf("git cat-file: unexpected header %q for %s", strings.TrimSpace(header), want)
+		}
+		size, err := strconv.ParseInt(f[2], 10, 64)
+		if err != nil || size < 0 {
+			return nil, fmt.Errorf("git cat-file: bad size in %q", strings.TrimSpace(header))
+		}
+		data := make([]byte, size)
+		if _, err := io.ReadFull(r, data); err != nil {
+			return nil, fmt.Errorf("git cat-file: reading %s: %w", want, err)
+		}
+		if b, err := r.ReadByte(); err != nil || b != '\n' {
+			return nil, fmt.Errorf("git cat-file: missing terminator after %s", want)
+		}
+		out[want] = data
+	}
+	return out, nil
+}
+
+// CurrentBranch returns the branch HEAD points at in dir.
+func (g *GitRunner) CurrentBranch(dir string) (string, error) {
+	return g.run(dir, "symbolic-ref", "--short", "HEAD")
+}
+
+// RemoteBranchHead asks the remote (with credJSON applied) for the commit
+// branch currently points at, without touching any local clone.
+func (g *GitRunner) RemoteBranchHead(remoteURL, credJSON, branch string) (string, error) {
+	authedURL, applied := credentialedURLWithStatus(remoteURL, credJSON)
+	warnIfCredsUnusable(remoteURL, credJSON, applied)
+	dir, err := os.MkdirTemp("", "pubobs-lsremote-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	ref := "refs/heads/" + branch
+	out, err := g.runNetwork(dir, g.fetchTimeout(), "ls-remote", authedURL, ref)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		sha, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && name == ref {
+			return sha, nil
+		}
+	}
+	return "", fmt.Errorf("branch %q not found on the remote", branch)
+}

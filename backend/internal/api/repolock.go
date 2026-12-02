@@ -1,40 +1,109 @@
 package api
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
-// repoLockSet is a set of per-repo try-locks. Unlike a mutex, Lock never
-// blocks: it reports whether the caller now holds the repo.
+// repoLockSet is the per-repo migration lock (spec §5.4). Syncs register as
+// in-flight with Begin; a migration marks the repo with Acquire, which makes
+// every later Begin fail and then waits for the syncs already in flight to
+// end, so the import never misses a write that was mid-way when it started.
 type repoLockSet struct {
-	mu     sync.Mutex
-	locked map[string]bool
+	mu        sync.Mutex
+	migrating map[string]bool
+	inflight  map[string]int
+	// drained[repoID] is closed when the repo's in-flight count drops to
+	// zero while a migration is waiting on it.
+	drained map[string]chan struct{}
 }
 
-// Lock takes repoID's lock if it is free and reports whether it did.
-func (ls *repoLockSet) Lock(repoID string) bool {
+// Begin registers an in-flight sync for repoID. ok is false when the repo is
+// held for migration; otherwise end must be called when the sync is done
+// (calling it more than once is harmless).
+func (ls *repoLockSet) Begin(repoID string) (end func(), ok bool) {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	if ls.locked[repoID] {
+	if ls.migrating[repoID] {
+		return nil, false
+	}
+	if ls.inflight == nil {
+		ls.inflight = map[string]int{}
+	}
+	ls.inflight[repoID]++
+	var once sync.Once
+	return func() { once.Do(func() { ls.end(repoID) }) }, true
+}
+
+func (ls *repoLockSet) end(repoID string) {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	ls.inflight[repoID]--
+	if ls.inflight[repoID] > 0 {
+		return
+	}
+	delete(ls.inflight, repoID)
+	if ch, ok := ls.drained[repoID]; ok {
+		close(ch)
+		delete(ls.drained, repoID)
+	}
+}
+
+// Acquire marks repoID as migrating (new Begins now fail) and waits up to
+// wait for its in-flight syncs to end. It returns false, leaving the repo
+// unlocked, if the repo is already held or the syncs do not drain in time.
+func (ls *repoLockSet) Acquire(repoID string, wait time.Duration) bool {
+	ls.mu.Lock()
+	if ls.migrating[repoID] {
+		ls.mu.Unlock()
 		return false
 	}
-	if ls.locked == nil {
-		ls.locked = map[string]bool{}
+	if ls.migrating == nil {
+		ls.migrating = map[string]bool{}
 	}
-	ls.locked[repoID] = true
-	return true
-}
+	ls.migrating[repoID] = true
+	if ls.inflight[repoID] == 0 {
+		ls.mu.Unlock()
+		return true
+	}
+	if ls.drained == nil {
+		ls.drained = map[string]chan struct{}{}
+	}
+	// Only the single holder of the migrating mark ever waits, so one
+	// channel per repo is enough.
+	ch := make(chan struct{})
+	ls.drained[repoID] = ch
+	ls.mu.Unlock()
 
-// Unlock releases repoID's lock; releasing a free lock is a no-op.
-func (ls *repoLockSet) Unlock(repoID string) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-timer.C:
+	}
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	delete(ls.locked, repoID)
+	if ls.inflight[repoID] == 0 {
+		return true // drained just as the timer fired
+	}
+	delete(ls.drained, repoID)
+	delete(ls.migrating, repoID)
+	return false
 }
 
-// IsLocked reports whether repoID's lock is held.
+// Release clears repoID's migration mark; releasing a free repo is a no-op.
+func (ls *repoLockSet) Release(repoID string) {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	delete(ls.migrating, repoID)
+}
+
+// IsLocked reports whether repoID is held for migration.
 func (ls *repoLockSet) IsLocked(repoID string) bool {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	return ls.locked[repoID]
+	return ls.migrating[repoID]
 }
 
 // migratingRepos holds the repos being imported from git into the native
