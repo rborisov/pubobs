@@ -65,6 +65,13 @@ func main() {
 	} else if n > 0 {
 		log.Printf("reset %d stale 'running' migration(s) to 'failed' at boot", n)
 	}
+	// Temporary clones left by imports that died with the process hold
+	// plaintext content and credentialed remote URLs.
+	if n, err := api.SweepStaleImportTemps(os.TempDir(), time.Hour); err != nil {
+		log.Printf("sweep stale import temp clones: %v (removed %d)", err, n)
+	} else {
+		log.Printf("removed %d stale import temp clone(s) at boot", n)
+	}
 
 	storageSettings, err := loadOrSeedStorageSettings(ctx, appStore, cfg)
 	if err != nil {

@@ -373,6 +373,49 @@ func (r importRun) attempts(ctx context.Context, run importAttemptFunc) (ImportR
 	}
 }
 
+// importTempPrefix names an import's temporary clone directory.
+const importTempPrefix = "pubobs-import-"
+
+// SweepStaleImportTemps removes the temporary clones of imports that died
+// (process killed mid-import) from dir: directories named importTempPrefix*
+// last modified more than maxAge ago. They hold plaintext content and, in
+// .git/config, the credentialed remote URL. Only real directories directly
+// under dir are removed: symlinks (and anything else not matching the
+// prefix) are never followed or touched. A missing dir is not an error. It
+// returns how many directories were removed; it is meant for boot, when no
+// import of this process is running (an import is bounded by
+// importTimeout, well under the age used at boot).
+func SweepStaleImportTemps(dir string, maxAge time.Duration) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("sweep import temp dirs: %w", err)
+	}
+	cutoff := time.Now().Add(-maxAge)
+	removed := 0
+	var firstErr error
+	for _, e := range entries {
+		// DirEntry.Type comes from lstat: a symlink is never IsDir.
+		if !strings.HasPrefix(e.Name(), importTempPrefix) || !e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("sweep import temp dir %s: %w", e.Name(), err)
+			}
+			continue
+		}
+		removed++
+	}
+	return removed, firstErr
+}
+
 // newImportClone makes a fresh temp dir for a clone; the caller removes the
 // returned tmp.
 func newImportClone() (tmp, dir string, err error) {
@@ -380,7 +423,7 @@ func newImportClone() (tmp, dir string, err error) {
 	if base == "" {
 		base = os.TempDir()
 	}
-	tmp, err = os.MkdirTemp(base, "pubobs-import-")
+	tmp, err = os.MkdirTemp(base, importTempPrefix)
 	if err != nil {
 		return "", "", fmt.Errorf("create temp dir: %w", err)
 	}
