@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -19,6 +22,33 @@ func requireAdmin(claims *auth.AccessClaims, w http.ResponseWriter) bool {
 		return false
 	}
 	return true
+}
+
+// validateRemoteURL rejects a remote_url git could take for something other
+// than a repository location: an option ("-..."; the runner also passes "--"
+// before it), a transport-helper address ("ext::<command>", "fd::<n>": any
+// "::" before the first "/"), or one containing whitespace or control
+// characters. "" (a native repo) is valid.
+func validateRemoteURL(u string) error {
+	if u == "" {
+		return nil
+	}
+	if strings.HasPrefix(u, "-") {
+		return errors.New("remote_url must not start with '-'")
+	}
+	for _, c := range u {
+		if unicode.IsSpace(c) || unicode.IsControl(c) {
+			return errors.New("remote_url must not contain whitespace or control characters")
+		}
+	}
+	head := u
+	if i := strings.Index(u, "/"); i >= 0 {
+		head = u[:i]
+	}
+	if strings.Contains(head, "::") {
+		return errors.New("remote_url must not use a git transport helper (\"<transport>::<address>\")")
+	}
+	return nil
 }
 
 func handleAdminHealth(deps *Deps) http.HandlerFunc {
@@ -56,6 +86,10 @@ func handleAdminCreateRepo(deps *Deps) http.HandlerFunc {
 		// An empty remote_url creates a native repo: no credentials, no clone,
 		// no import; content lives in the snapshot content store.
 		native := body.RemoteURL == ""
+		if err := validateRemoteURL(body.RemoteURL); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if body.DefaultBranch == "" {
 			body.DefaultBranch = "main"
 		}
@@ -179,6 +213,10 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 		}
 		if err := readJSON(r, &body); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+		if err := validateRemoteURL(body.RemoteURL); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		// In flight against an import (a remote/creds change must not race
