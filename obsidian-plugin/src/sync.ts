@@ -167,6 +167,18 @@ export class SyncManager {
       // and have it refused on every sync.
       pullState = storedPullSHAs;
 
+      // Notes the server no longer has (deleted on another device, or dropped
+      // by a restore): forget the remembered ver, or a local edit would be
+      // pushed against it, refused (the path is absent server-side) and
+      // locked out on every sync. Local modify beats server delete — the
+      // local file then goes out as new.
+      const remotePaths = new Set(remoteFiles.map(f => f.path));
+      for (const p of Object.keys(storedPullSHAs)) {
+        if (p.endsWith('.md') && !p.startsWith('_pubobs/') && !remotePaths.has(p)) {
+          await this.forgetServerDeletedVer(repoId, p, storedPullSHAs, vaultFolder, subfolder);
+        }
+      }
+
       for (const file of noteFiles) {
         // Isolate each file, like the data-file loop below: one note that
         // fails to read or write must not abort the pull.
@@ -280,6 +292,17 @@ export class SyncManager {
           const maxBytes = Math.max(1, this.settings.dataFileMaxMB ?? 5) * 1024 * 1024;
           const { files: dataFiles, skipped } = await this.client.listDataFiles(repoId, exts, maxBytes);
           dataFilesListed = true;
+
+          // Same as for notes above, for data files the listing says are
+          // gone. Only a path this vault syncs and the server did not skip
+          // (too large / not text) is known to be absent.
+          const listedData = new Set(dataFiles.map(f => f.path));
+          const skippedData = new Set(skipped.map(s => s.path));
+          for (const p of Object.keys(storedPullSHAs)) {
+            if (p.endsWith('.md') || p.startsWith('_pubobs/') || !isDataFilePath(p, exts)) continue;
+            if (listedData.has(p) || skippedData.has(p)) continue;
+            await this.forgetServerDeletedVer(repoId, p, storedPullSHAs, vaultFolder, subfolder);
+          }
 
           for (const file of dataFiles) {
             // Isolate each file: one file that fails to read/write must not
@@ -466,6 +489,11 @@ export class SyncManager {
         syncFiles.push(syncFile);
         for (const [vaultPath, buf] of assets) assetMap.set(vaultPath, buf);
       } catch (e) {
+        // Not synced: never record it as such, or later syncs would skip it
+        // as unchanged and a server change would be pulled over the
+        // unpublished edit. Keep what was actually last pushed, if anything.
+        if (storedHashes[repoPath] !== undefined) newHashes[repoPath] = storedHashes[repoPath];
+        else delete newHashes[repoPath];
         const reason = e instanceof Error ? e.message : String(e);
         failedFiles.push({ path: f.path, reason });
         console.error(`[PubObs] failed to sync "${f.path}": ${reason}`, e);
@@ -555,10 +583,16 @@ export class SyncManager {
       return true;
     });
 
-    const syncAssets: SyncAsset[] = Array.from(assetMap.entries()).map(([vaultPath, buf]) => ({
-      path: this.assetRepoPath(vaultPath, vaultFolder, subfolder),
-      content: bufferToBase64(buf),
-    }));
+    // A data-file extension that is also an embeddable asset (e.g. svg) would
+    // put one path in both lists, which the server refuses; the data file
+    // already carries its content.
+    const dataFilePaths = new Set(syncDataFiles.map(d => d.path));
+    const syncAssets: SyncAsset[] = Array.from(assetMap.entries())
+      .map(([vaultPath, buf]) => ({
+        path: this.assetRepoPath(vaultPath, vaultFolder, subfolder),
+        content: bufferToBase64(buf),
+      }))
+      .filter(a => !dataFilePaths.has(a.path));
 
     // Capture current Obsidian CSS (theme + plugins) so the reader renders identically
     const css = extractStyles();
@@ -581,6 +615,13 @@ export class SyncManager {
     }
 
     console.log(`[PubObs] syncing ${syncFiles.length} changed, ${deletedPaths.length} deleted, ${skipped} unchanged, ${failedFiles.length} failed`);
+    // The deletion format depends on the backend (see buildSyncPayload). A
+    // mapping saved before the backend was known, or before the repo was
+    // migrated to native, would send the old format to a native repo, where
+    // a deletion without base_ver is refused — so look it up first.
+    if (deletedPaths.length > 0 && mapping.contentBackend !== 'native') {
+      await this.refreshContentBackend(repoId);
+    }
     // base_ver for every note, data file and deletion comes from pullSHAs —
     // the ver this vault last pulled or pushed for that path. It is read
     // here, before any state changes, and pullSHAs is only touched again
@@ -591,6 +632,7 @@ export class SyncManager {
       dataFiles: syncDataFiles,
       deletedPaths,
       knownVers: this.settings.pullSHAs[repoId] ?? {},
+      contentBackend: mapping.contentBackend,
     });
     try {
       const result = await this.client.sync(repoId, payload);
@@ -700,6 +742,40 @@ export class SyncManager {
     if (!await this.saveConflictCopy(vaultPath, remote)) return false;
     vers[remote.path] = remote.sha;
     return true;
+  }
+
+  /**
+   * Drops the remembered ver of `path`, which the server no longer has, when
+   * the file still exists here, so a local edit of it is pushed as a new file
+   * instead of being refused. An unedited local copy is recorded as pushed,
+   * so it is left alone (not re-published), as before. A file deleted here
+   * too keeps its ver: deleting an absent path is a no-op server-side, and
+   * that sync then clears the path's state as usual.
+   */
+  private async forgetServerDeletedVer(
+    repoId: string, path: string, vers: Record<string, string>, vaultFolder: string, subfolder: string,
+  ): Promise<void> {
+    const local = this.app.vault.getAbstractFileByPath(repoPathToVaultPath(path, vaultFolder, subfolder));
+    if (!(local instanceof TFile)) return;
+    try {
+      const content = await this.app.vault.read(local);
+      const hashes = this.settings.syncHashes[repoId] ?? (this.settings.syncHashes[repoId] = {});
+      if (!await hasUnpushedEdits(content, hashes[path], vers[path])) hashes[path] = fnv1a(content);
+    } catch (e) {
+      // Unreadable now: the push phase reports it; the ver is dropped anyway.
+      console.error(`[PubObs] failed to read "${path}":`, e);
+    }
+    delete vers[path];
+  }
+
+  /** Best-effort refresh of the mapping's content backend from /api/repos. */
+  private async refreshContentBackend(repoId: string): Promise<void> {
+    try {
+      const repo = (await this.client.listRepos()).find(r => r.id === repoId);
+      if (repo) this.settings.repoMappings[repoId].contentBackend = repo.content_backend;
+    } catch (e) {
+      console.warn('[PubObs] could not refresh the repo backend; using the saved one', e);
+    }
   }
 
   /**
@@ -884,15 +960,18 @@ export class SyncManager {
  * its hash matches the last push (syncHashes), or when its bytes are exactly
  * the ver this vault last pulled or pushed (e.g. pulled, but the push that
  * would have recorded its hash was refused). A file never pushed (no
- * syncHashes entry) is edited iff it differs from the ver it was pulled at;
- * with neither, it is treated as unedited, as before.
+ * syncHashes entry) is edited iff it differs from the ver it was pulled at.
+ * With neither, this vault has never synced the file (two devices created the
+ * same note, or plugin data was cleared): it counts as edited, so the server
+ * version never silently overwrites it — the caller adopts identical content
+ * and saves differing server content as a conflict copy.
  */
 async function hasUnpushedEdits(
   localContent: string, lastSyncedHash: string | undefined, knownVer: string | undefined,
 ): Promise<boolean> {
   if (lastSyncedHash === undefined) {
     // Never pushed: compare with the ver it was pulled at, if any.
-    return knownVer !== undefined && await gitBlobSha(localContent) !== knownVer;
+    return knownVer === undefined || await gitBlobSha(localContent) !== knownVer;
   }
   if (fnv1a(localContent) === lastSyncedHash) return false;
   if (knownVer !== undefined && await gitBlobSha(localContent) === knownVer) return false;

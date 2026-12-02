@@ -28,6 +28,9 @@ export interface SyncPayloadInput {
   deletedPaths: string[];
   // repoPath → the ver this vault last pulled or pushed (settings.pullSHAs[repoId]).
   knownVers: Record<string, string>;
+  // The repo's storage backend; undefined = unknown (a server that predates
+  // native storage, or a mapping not refreshed since).
+  contentBackend?: ContentBackend;
 }
 
 /**
@@ -35,6 +38,12 @@ export interface SyncPayloadInput {
  * ver this vault last saw for its path ("" for a path it has never synced), so
  * the server can refuse a write that would overwrite a newer version. Assets
  * are last-writer-wins server-side and never carry a base_ver.
+ *
+ * Deletions use the {path, base_ver} object form only for native repos: a
+ * backend that predates native storage decodes deleted_paths as plain
+ * strings and refuses the whole request otherwise, and git repos ignore a
+ * deletion's base_ver anyway. `versioned` and the files' base_ver are extra
+ * keys an old backend's JSON decoder ignores, so they are always sent.
  */
 export function buildSyncPayload(input: SyncPayloadInput): SyncPayload {
   const baseVer = (p: string) => input.knownVers[p] ?? '';
@@ -43,7 +52,9 @@ export function buildSyncPayload(input: SyncPayloadInput): SyncPayload {
     files: input.files.map(f => ({ ...f, base_ver: baseVer(f.path) })),
     assets: input.assets.map(({ path, content }) => ({ path, content })),
     data_files: input.dataFiles.map(d => ({ ...d, base_ver: baseVer(d.path) })),
-    deleted_paths: input.deletedPaths.map(path => ({ path, base_ver: baseVer(path) })),
+    deleted_paths: input.contentBackend === 'native'
+      ? input.deletedPaths.map(path => ({ path, base_ver: baseVer(path) }))
+      : [...input.deletedPaths],
   };
 }
 

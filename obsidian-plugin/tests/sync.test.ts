@@ -424,7 +424,7 @@ describe('SyncManager.syncRepo', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: string | { path: string }) => (typeof d === 'string' ? d : d.path));
     expect(deletedPaths).toContain('notes/pulled-then-deleted.md');
   });
 
@@ -816,7 +816,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
     await manager.syncRepo('repo-1');
 
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: string | { path: string }) => (typeof d === 'string' ? d : d.path));
     expect(deletedPaths).toEqual([]);
   });
 
@@ -830,7 +830,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
     await manager.syncRepo('repo-1');
 
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: string | { path: string }) => (typeof d === 'string' ? d : d.path));
     expect(deletedPaths).toEqual(['data/gone.csv']);
   });
 
@@ -852,7 +852,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: string | { path: string }) => (typeof d === 'string' ? d : d.path));
     expect(deletedPaths).not.toContain('data/table.csv');
   });
 
@@ -869,7 +869,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     await manager.syncRepo('repo-1');
 
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: string | { path: string }) => (typeof d === 'string' ? d : d.path));
     expect(deletedPaths).not.toContain('data/table.csv');
   });
 
@@ -1027,7 +1027,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
 
     expect(app.vault.create).not.toHaveBeenCalled();
     expect(client.sync).toHaveBeenCalled();
-    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: { path: string }) => d.path);
+    const deletedPaths = (client.sync as jest.Mock).mock.calls[0][1].deleted_paths.map((d: string | { path: string }) => (typeof d === 'string' ? d : d.path));
     expect(deletedPaths).toContain('data/table.csv');
   });
 
@@ -1307,7 +1307,8 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
 
   test('sends versioned:true with base_ver per file, data file and deletion', async () => {
     const { app } = makeVault({ 'Published/notes/new.md': '# New', 'Published/notes/changed.md': '# Changed', 'Published/d.csv': 'a,b' });
-    const client = makeClient();
+    const client = makeClient([{ path: 'notes/changed.md', content: '# Server', sha: 'sha-changed' }]);
+    client.listDataFiles.mockResolvedValue({ files: [{ path: 'd.csv', content: 'server', sha: 'sha-csv', size: 6 }], skipped: [] });
     const settings = makeSettings(
       { 'notes/changed.md': 'sha-changed', 'd.csv': 'sha-csv', 'notes/gone.md': 'sha-gone' },
       { 'notes/changed.md': 'stale', 'd.csv': 'stale', 'notes/gone.md': 'h' },
@@ -1351,6 +1352,7 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
     const { app } = makeVault({ 'Published/d.csv': 'a,b' });
     const client = makeClient();
     client.sync.mockResolvedValue({ commit_sha: '7', seq: 7, note_keys: {}, skipped_paths: [{ path: 'd.csv', size: 1, reason: 'too_large' }] });
+    client.listDataFiles.mockResolvedValue({ files: [{ path: 'd.csv', content: 'old', sha: 'sha-old', size: 3 }], skipped: [] });
     const settings = makeSettings({ 'd.csv': 'sha-old' }, { 'd.csv': 'stale' });
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
 
@@ -1361,7 +1363,7 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
 
   async function failedSync(err: Error) {
     const { app, contents } = makeVault({ 'Published/notes/a.md': '# Mine', 'Published/d.csv': 'x' });
-    const client = makeClient();
+    const client = makeClient([{ path: 'notes/a.md', content: '# Server', sha: 'sha-a' }]);
     client.sync.mockRejectedValue(err);
     const settings = makeSettings(
       { 'notes/a.md': 'sha-a', 'notes/gone.md': 'sha-gone' },
@@ -1721,5 +1723,288 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
     expect(restored).toHaveLength(1);
     expect(restored[0]).toContain('notes/a.md');
     expect(restored[0]).toContain('d.csv');
+  });
+
+  // ── Server-side deletion vs local edit ──────────────────────────────────
+  // Another device deleted the file and synced; this vault still remembers
+  // the ver it last saw. Local modify beats server delete: the remembered ver
+  // is dropped so the edit goes out as a new file, instead of being refused
+  // (base_ver v1 vs an absent path) on every sync, forever.
+  test('a note deleted on the server but edited here is re-published as new, and the next sync is clean', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/x.md': '# Edited', 'Published/notes/y.md': '# Y' });
+    const remote: Array<{ path: string; content: string; sha: string }> = [];
+    const client = makeClient(remote);
+    enforceBaseVers(client, remote);
+    const settings = makeSettings(
+      { 'notes/x.md': 'v1', 'notes/y.md': 'old-y' },
+      { 'notes/x.md': fnv1aForTest('# Original'), 'notes/y.md': fnv1aForTest('# old Y') },
+    );
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    // y.md was deleted on the server too; both edits must go out.
+    await manager.syncRepo('repo-1');
+
+    const p = payloadOf(client);
+    const vers = Object.fromEntries(p.files.map((f: { path: string; base_ver: string }) => [f.path, f.base_ver]));
+    expect(vers).toEqual({ 'notes/x.md': '', 'notes/y.md': '' });
+    await expect(client.sync.mock.results[0].value).resolves.toBeDefined();
+    expect(notices().some(n => n.includes('newer changes'))).toBe(false);
+    expect(contents.get('Published/notes/x.md')).toBe('# Edited');
+
+    // The server now holds what was pushed; the next sync has nothing to do.
+    remote.push(
+      { path: 'notes/x.md', content: '# Edited', sha: await gitBlobSha('# Edited') },
+      { path: 'notes/y.md', content: '# Y', sha: await gitBlobSha('# Y') },
+    );
+    contents.set('Published/notes/x.md', '# Edited twice');
+    client.sync.mockClear();
+    await manager.syncRepo('repo-1');
+    expect(payloadOf(client).files[0].base_ver).toBe(await gitBlobSha('# Edited'));
+    await expect(client.sync.mock.results[0].value).resolves.toBeDefined();
+  });
+
+  test('a data file deleted on the server but edited here is re-published as new', async () => {
+    const { app } = makeVault({ 'Published/d.csv': 'mine' });
+    const client = makeClient();
+    enforceBaseVers(client, []);
+    const settings = makeSettings({ 'd.csv': 'v1' }, { 'd.csv': fnv1aForTest('original') });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client).data_files).toEqual([{ path: 'd.csv', content: 'mine', base_ver: '' }]);
+    await expect(client.sync.mock.results[0].value).resolves.toBeDefined();
+  });
+
+  // Only a successful listing says a data file is gone: an old backend (404),
+  // a failed request, a path the server skipped (too large / not text) or an
+  // extension this vault doesn't sync says nothing about it.
+  test.each([
+    ['the data-file listing failed', (c: ReturnType<typeof makeClient>) => c.listDataFiles.mockRejectedValue(Object.assign(new Error('nf'), { status: 404 })), 'csv'],
+    ['the server skipped the path', (c: ReturnType<typeof makeClient>) => c.listDataFiles.mockResolvedValue({ files: [], skipped: [{ path: 'd.csv', size: 99, reason: 'too_large' }] }), 'csv'],
+    ['the extension is not synced', (_c: ReturnType<typeof makeClient>) => undefined, 'json'],
+  ])('a data file ver is kept when %s', async (_name, setup, exts) => {
+    const { app } = makeVault({ 'Published/d.csv': 'mine' });
+    const client = makeClient();
+    setup(client);
+    const settings = makeSettings({ 'd.csv': 'v1' }, { 'd.csv': fnv1aForTest('original') });
+    settings.dataFileExtensions = exts;
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    if (exts === 'csv') expect(payloadOf(client).data_files).toEqual([{ path: 'd.csv', content: 'mine', base_ver: 'v1' }]);
+    else expect(settings.pullSHAs['repo-1']['d.csv']).toBe('v1');
+  });
+
+  test('a _pubobs/ ver is not dropped by the server-deletion check', async () => {
+    const { app } = makeVault({});
+    const client = makeClient();
+    const settings = makeSettings({ '_pubobs/x.md': 'v1' });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client).deleted_paths).toEqual([{ path: '_pubobs/x.md', base_ver: 'v1' }]);
+  });
+
+  // An unedited local copy of a file the server deleted is left alone, as
+  // before: nothing is re-published; only the stale ver is forgotten.
+  test('an unedited note deleted on the server is not re-published', async () => {
+    const { app, contents } = makeVault({
+      'Published/notes/pushed.md': '# P',
+      'Published/notes/pulled.md': '# Q',
+      'Published/d.csv': 'same',
+    });
+    const client = makeClient();
+    const settings = makeSettings(
+      { 'notes/pushed.md': 'v1', 'notes/pulled.md': await gitBlobSha('# Q'), 'd.csv': await gitBlobSha('same') },
+      { 'notes/pushed.md': fnv1aForTest('# P') },
+    );
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(client.sync).not.toHaveBeenCalled();
+    expect(contents.get('Published/notes/pushed.md')).toBe('# P');
+    expect(contents.get('Published/notes/pulled.md')).toBe('# Q');
+    expect(settings.pullSHAs['repo-1']).toEqual({});
+  });
+
+  // ── Never-synced local file at a path the server already has ───────────
+  // Two devices created the same note (e.g. a daily note); A synced first.
+  // B has never synced it: its text must not be overwritten by A's.
+  test('a never-synced local note at a server path is kept and the server version saved as a conflict copy', async () => {
+    const { app, contents } = makeVault({ 'Published/daily.md': '# from B' });
+    const remote = [{ path: 'daily.md', content: '# from A', sha: 'aaaaaaa1234' }];
+    const client = makeClient(remote);
+    enforceBaseVers(client, remote);
+    const manager = new SyncManager(app as any, client as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(app.vault.modify).not.toHaveBeenCalled();
+    expect(contents.get('Published/daily.md')).toBe('# from B');
+    expect(contents.get('Published/daily.md.server-aaaaaaa.pubobs-conflict')).toBe('# from A');
+    expect(payloadOf(client).files[0].base_ver).toBe('aaaaaaa1234');
+    await expect(client.sync.mock.results[0].value).resolves.toBeDefined();
+  });
+
+  test('a never-synced local note identical to the server is adopted silently', async () => {
+    const { app, contents } = makeVault({ 'Published/daily.md': '# same' });
+    const client = makeClient([{ path: 'daily.md', content: '# same', sha: await gitBlobSha('# same') }]);
+    const manager = new SyncManager(app as any, client as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect([...contents.keys()].some(k => k.includes('pubobs-conflict'))).toBe(false);
+    expect(notices().some(n => n.includes('pubobs-conflict'))).toBe(false);
+    expect(payloadOf(client).files[0].base_ver).toBe(await gitBlobSha('# same'));
+  });
+
+  // Plugin data cleared or a fresh install on a vault that already holds the
+  // repo's content: identical files must produce no copies and no notices.
+  test('first sync of an existing vault: identical files are silent, differing ones get copies and one capped notice', async () => {
+    const vault: Record<string, string> = {};
+    const remote: Array<{ path: string; content: string; sha: string }> = [];
+    for (let i = 1; i <= 10; i++) {
+      vault[`Published/same${i}.md`] = `# same ${i}`;
+      remote.push({ path: `same${i}.md`, content: `# same ${i}`, sha: await gitBlobSha(`# same ${i}`) });
+    }
+    vault['Published/s.csv'] = 'same';
+    const { app, contents } = makeVault(vault);
+    const client = makeClient(remote);
+    client.listDataFiles.mockResolvedValue({ files: [{ path: 's.csv', content: 'same', sha: await gitBlobSha('same'), size: 4 }], skipped: [] });
+    enforceBaseVers(client, [...remote, { path: 's.csv', sha: await gitBlobSha('same') }]);
+    const manager = new SyncManager(app as any, client as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect([...contents.keys()].some(k => k.includes('pubobs-conflict'))).toBe(false);
+    expect(notices().some(n => n.includes('pubobs-conflict') || n.includes('newer changes'))).toBe(false);
+    expect(app.vault.modify).not.toHaveBeenCalled();
+    await expect(client.sync.mock.results[0].value).resolves.toBeDefined();
+
+    // Same, but seven files differ.
+    const vault2: Record<string, string> = { ...vault };
+    for (let i = 1; i <= 7; i++) vault2[`Published/same${i}.md`] = `# local ${i}`;
+    const v2 = makeVault(vault2);
+    const client2 = makeClient(remote);
+    notices().length = 0;
+    const manager2 = new SyncManager(v2.app as any, client2 as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager2.syncRepo('repo-1');
+
+    expect([...v2.contents.keys()].filter(k => k.endsWith('.pubobs-conflict'))).toHaveLength(7);
+    const conflictNotices = notices().filter(n => n.includes('pubobs-conflict'));
+    expect(conflictNotices).toHaveLength(1);
+    expect(conflictNotices[0]).toContain('and 2 more');
+    expect(v2.app.vault.modify).not.toHaveBeenCalled();
+  });
+
+  // ── A note whose render fails is not recorded as synced ────────────────
+  test('a note that fails to render keeps its previous sync hash and is retried next sync', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Mine v2', 'Published/notes/b.md': '# B' });
+    const client = makeClient();
+    const settings = makeSettings({ 'notes/a.md': 'v1' }, { 'notes/a.md': fnv1aForTest('# v1') });
+    (renderNoteToHTML as jest.Mock).mockImplementation(async (_app: unknown, content: string) => {
+      if (content.startsWith('# Mine')) throw new Error('render boom');
+      return { html: '<p>ok</p>', assets: new Map() };
+    });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client).files.map((f: { path: string }) => f.path)).toEqual(['notes/b.md']);
+    expect(settings.syncHashes['repo-1']['notes/a.md']).toBe(fnv1aForTest('# v1'));
+
+    // Retried on the next sync (the render now works)…
+    (renderNoteToHTML as jest.Mock).mockResolvedValue({ html: '<p>ok</p>', assets: new Map() });
+    // …and a collaborator's change in the meantime is a conflict, not a silent overwrite.
+    client.listFiles.mockResolvedValue([{ path: 'notes/a.md', content: '# Theirs', sha: 'theirs00abcdef' }]);
+    client.sync.mockClear();
+    await manager.syncRepo('repo-1');
+
+    expect(contents.get('Published/notes/a.md')).toBe('# Mine v2');
+    expect(contents.get('Published/notes/a.md.server-theirs0.pubobs-conflict')).toBe('# Theirs');
+    expect(payloadOf(client).files.map((f: { path: string }) => f.path)).toEqual(['notes/a.md']);
+  });
+
+  test('a brand-new note that fails to render gets no sync hash', async () => {
+    const { app } = makeVault({ 'Published/notes/a.md': '# Mine', 'Published/notes/b.md': '# B' });
+    const client = makeClient();
+    const settings = makeSettings();
+    (renderNoteToHTML as jest.Mock).mockImplementation(async (_app: unknown, content: string) => {
+      if (content === '# Mine') throw new Error('render boom');
+      return { html: '<p>ok</p>', assets: new Map() };
+    });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect('notes/a.md' in settings.syncHashes['repo-1']).toBe(false);
+  });
+
+  // ── deleted_paths shape per backend ────────────────────────────────────
+  test('a git repo sends deletions as plain strings', async () => {
+    const { app } = makeVault({ 'Published/keep.md': '# keep' });
+    const client = makeClient();
+    const settings = makeSettings({ 'gone.md': 'sha-gone' }, { 'gone.md': 'h' });
+    (settings.repoMappings['repo-1'] as any).contentBackend = 'git';
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client).deleted_paths).toEqual(['gone.md']);
+  });
+
+  // A mapping saved before the backend was known (or before a migration to
+  // native) is refreshed before a deletion is sent: strings against a native
+  // repo would carry no base_ver and be refused.
+  test('an unknown backend is looked up before sending deletions', async () => {
+    const { app } = makeVault({ 'Published/keep.md': '# keep' });
+    const client = makeClient() as ReturnType<typeof makeClient> & { listRepos: jest.Mock };
+    client.listRepos = jest.fn().mockResolvedValue([{ id: 'repo-1', name: 'Blog', content_backend: 'native' }]);
+    const settings = makeSettings({ 'gone.md': 'sha-gone' }, { 'gone.md': 'h' });
+    delete (settings.repoMappings['repo-1'] as any).contentBackend;
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client).deleted_paths).toEqual([{ path: 'gone.md', base_ver: 'sha-gone' }]);
+    expect((settings.repoMappings['repo-1'] as any).contentBackend).toBe('native');
+  });
+
+  test('an old server (no content_backend) gets deletions as plain strings', async () => {
+    const { app } = makeVault({ 'Published/keep.md': '# keep' });
+    const client = makeClient() as ReturnType<typeof makeClient> & { listRepos: jest.Mock };
+    client.listRepos = jest.fn().mockResolvedValue([{ id: 'repo-1', name: 'Blog' }]);
+    const settings = makeSettings({ 'gone.md': 'sha-gone' }, { 'gone.md': 'h' });
+    delete (settings.repoMappings['repo-1'] as any).contentBackend;
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client).deleted_paths).toEqual(['gone.md']);
+    expect((settings.repoMappings['repo-1'] as any).contentBackend).toBeUndefined();
+  });
+
+  // ── An embedded asset that is also a synced data file ──────────────────
+  test('a path synced as a data file is not also sent as an asset', async () => {
+    const { app } = makeVault({ 'Published/n.md': '![[pic.svg]]', 'Published/pic.svg': '<svg/>' });
+    (renderNoteToHTML as jest.Mock).mockResolvedValue({
+      html: '<p>ok</p>',
+      assets: new Map([['Published/pic.svg', new TextEncoder().encode('<svg/>').buffer], ['Published/img.png', new ArrayBuffer(1)]]),
+    });
+    const client = makeClient();
+    const settings = makeSettings();
+    settings.dataFileExtensions = 'csv, svg';
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    const p = payloadOf(client);
+    expect(p.data_files.map((d: { path: string }) => d.path)).toEqual(['pic.svg']);
+    expect(p.assets.map((a: { path: string }) => a.path)).toEqual(['img.png', '_pubobs/obsidian.css']);
   });
 });

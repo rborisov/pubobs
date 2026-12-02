@@ -34,12 +34,14 @@ export interface SyncDeletedPath {
 }
 
 // Assets carry no base_ver: the server applies them last-writer-wins.
+// deleted_paths is the object form for native repos and plain strings
+// otherwise (backends that predate native storage only accept strings).
 export interface SyncPayload {
   versioned: true;
   files: SyncFile[];
   assets: SyncAsset[];
   data_files: SyncDataFile[];
-  deleted_paths: SyncDeletedPath[];
+  deleted_paths: SyncDeletedPath[] | string[];
 }
 
 // skipped_paths is optional in the type even though the current backend

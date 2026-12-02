@@ -28,6 +28,7 @@ describe('buildSyncPayload', () => {
       dataFiles: [{ path: 'd.csv', content: 'a,b' }, { path: 'new.csv', content: '' }],
       deletedPaths: ['gone.md', 'never-pulled.md'],
       knownVers: { 'changed.md': 'sha-changed', 'd.csv': 'sha-csv', 'gone.md': 'sha-gone', 'img.png': 'sha-img' },
+      contentBackend: 'native',
     });
     expect(p.versioned).toBe(true);
     expect(p.files.map(f => [f.path, f.base_ver])).toEqual([['new.md', ''], ['changed.md', 'sha-changed']]);
@@ -39,6 +40,28 @@ describe('buildSyncPayload', () => {
       { path: 'gone.md', base_ver: 'sha-gone' },
       { path: 'never-pulled.md', base_ver: '' },
     ]);
+  });
+
+  // A backend that predates native storage decodes deleted_paths as []string
+  // and 400s the whole request on the object form, so only native repos get
+  // objects. versioned/base_ver are unknown fields there, which Go's decoder
+  // ignores, so they are safe to send to any backend.
+  test('deleted_paths are objects only for native repos', () => {
+    const input = {
+      files: [file('a.md')], assets: [], dataFiles: [{ path: 'd.csv', content: 'x' }],
+      deletedPaths: ['gone.md'], knownVers: { 'gone.md': 'sha-gone', 'a.md': 'sha-a' },
+    };
+    expect(buildSyncPayload({ ...input, contentBackend: 'native' }).deleted_paths)
+      .toEqual([{ path: 'gone.md', base_ver: 'sha-gone' }]);
+    for (const backend of ['git', undefined] as const) {
+      const p = buildSyncPayload({ ...input, contentBackend: backend });
+      expect(p.deleted_paths).toEqual(['gone.md']);
+      // The old-server-safe shape: the fields an old backend decodes keep
+      // their old types; the new ones are extra keys it ignores.
+      expect(p.files[0]).toEqual({ path: 'a.md', md_content: 'x', encrypted_html: 'h', frontmatter: {}, base_ver: 'sha-a' });
+      expect(p.data_files[0]).toEqual({ path: 'd.csv', content: 'x', base_ver: '' });
+      expect(p.versioned).toBe(true);
+    }
   });
 
   test('assets carry no base_ver (last writer wins server-side)', () => {
