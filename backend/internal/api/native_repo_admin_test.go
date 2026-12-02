@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pubobs/backend/internal/api"
 	"github.com/pubobs/backend/internal/contentstore"
@@ -106,20 +107,74 @@ func TestAdminDeleteRepo_nativeDeletesContent(t *testing.T) {
 	}
 }
 
-func TestAssignRepoStorage_rejectedForNative(t *testing.T) {
-	deps := newNativeDeps(t)
-	ctx := context.Background()
-	deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
-	require.NoError(t, deps.Store.CreateStorageDestination(ctx, &model.StorageDestination{
-		ID: "d1", Name: "d1", S3Endpoint: "127.0.0.1:1", S3Bucket: "b", S3Region: "us-east-1",
-	}))
-	rr := adminDo(t, deps, "PUT", "/api/admin/repos/r1/storage", `{"storage_destination_id":"d1"}`)
-	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), "native repos keep their storage destination in v1")
-	repo, err := deps.Store.GetRepo(ctx, "r1")
-	require.NoError(t, err)
-	require.Nil(t, repo.StorageDestinationID)
-	require.Equal(t, "idle", repo.MigrationStatus)
+// A repo's storage destination can change only while it has no stored
+// versions (snapshot head 0), whatever its backend: snapshot content is not
+// migrated, so moving a repo with history would strand it.
+func TestAssignRepoStorage_onlyWithoutStoredVersions(t *testing.T) {
+	const stuck = "this repository already has stored versions; its storage destination can no longer be changed"
+	setup := func(t *testing.T) *api.Deps {
+		deps := newNativeDeps(t)
+		ctx := context.Background()
+		deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
+		require.NoError(t, deps.Store.CreateStorageDestination(ctx, &model.StorageDestination{
+			ID: "d1", Name: "d1", S3Endpoint: "127.0.0.1:1", S3Bucket: "b", S3Region: "us-east-1",
+		}))
+		deps.Resolver = newTestResolver(t, deps) // picks up d1
+		_, err := deps.Store.CreateRepo(ctx, "g1", "G", "https://x/g.git", "", "main")
+		require.NoError(t, err)
+		return deps
+	}
+	waitIdle := func(t *testing.T, deps *api.Deps, id string) {
+		require.Eventually(t, func() bool {
+			r, err := deps.Store.GetRepo(context.Background(), id)
+			return err == nil && r != nil && r.MigrationStatus != "running"
+		}, 2*time.Second, 10*time.Millisecond)
+	}
+	assertDest := func(t *testing.T, deps *api.Deps, id string, want *string) {
+		r, err := deps.Store.GetRepo(context.Background(), id)
+		require.NoError(t, err)
+		if want == nil {
+			require.Nil(t, r.StorageDestinationID)
+		} else {
+			require.NotNil(t, r.StorageDestinationID)
+			require.Equal(t, *want, *r.StorageDestinationID)
+		}
+	}
+	d1 := "d1"
+
+	t.Run("native without versions is assignable", func(t *testing.T) {
+		deps := setup(t)
+		rr := adminDo(t, deps, "PUT", "/api/admin/repos/r1/storage", `{"storage_destination_id":"d1"}`)
+		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
+		assertDest(t, deps, "r1", &d1)
+		waitIdle(t, deps, "r1")
+	})
+	t.Run("native with versions is fixed", func(t *testing.T) {
+		deps := setup(t)
+		nativeCommit(t, deps, contentstore.Change{Path: "a.md", Content: []byte("a")})
+		rr := adminDo(t, deps, "PUT", "/api/admin/repos/r1/storage", `{"storage_destination_id":"d1"}`)
+		require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+		require.Contains(t, rr.Body.String(), stuck)
+		assertDest(t, deps, "r1", nil)
+		r, _ := deps.Store.GetRepo(context.Background(), "r1")
+		require.Equal(t, "idle", r.MigrationStatus)
+	})
+	t.Run("git with leftover native versions is fixed", func(t *testing.T) {
+		deps := setup(t)
+		require.NoError(t, deps.Store.AppendSnapshot(context.Background(),
+			model.SnapshotRow{RepoID: "g1", Seq: 1, AuthorUserID: "u", Message: "m"}))
+		rr := adminDo(t, deps, "PUT", "/api/admin/repos/g1/storage", `{"storage_destination_id":"d1"}`)
+		require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+		require.Contains(t, rr.Body.String(), stuck)
+		assertDest(t, deps, "g1", nil)
+	})
+	t.Run("git without versions is assignable", func(t *testing.T) {
+		deps := setup(t)
+		rr := adminDo(t, deps, "PUT", "/api/admin/repos/g1/storage", `{"storage_destination_id":"d1"}`)
+		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
+		assertDest(t, deps, "g1", &d1)
+		waitIdle(t, deps, "g1")
+	})
 }
 
 func TestGitCredentialEndpoints_rejectNative(t *testing.T) {

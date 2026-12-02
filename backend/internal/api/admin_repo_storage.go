@@ -32,15 +32,24 @@ func handleAdminAssignRepoStorage(deps *Deps) http.HandlerFunc {
 			return
 		}
 		repoID := chi.URLParam(r, "id")
-		// Reassigns the destination an import writes to: in flight against
-		// an import, routed by the row re-read after Begin.
+		// Reassigns the destination an import or a native commit writes to:
+		// in flight against an import, routed by the row re-read after Begin.
 		repo, end, ok := beginRepoWrite(w, r, deps, repoID)
 		if !ok {
 			return
 		}
 		defer end()
-		if repo.ContentBackend == contentBackendNative {
-			writeError(w, http.StatusConflict, "native repos keep their storage destination in v1")
+		// Snapshot content (native history, including a git repo's leftover
+		// native history) is not migrated, so the destination may change
+		// only while the repo has no stored versions, whatever its backend.
+		// Read after Begin, like the row.
+		head, err := deps.Store.SnapshotHead(r.Context(), repoID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "read snapshot head failed")
+			return
+		}
+		if head > 0 {
+			writeError(w, http.StatusConflict, "this repository already has stored versions; its storage destination can no longer be changed")
 			return
 		}
 		if repo.MigrationStatus == "running" {
