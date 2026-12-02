@@ -555,3 +555,21 @@ func TestLsRemote_validVsInvalidCredential(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, gitcache.ErrGitAuthFailed)
 }
+
+// A credential helper configured on the host (osxkeychain, store, ...) must
+// never supply credentials: a repo's credentials travel in its URL only, so a
+// clone without them fails even when a helper knows valid ones.
+func TestClone_HostCredentialHelperIsIgnored(t *testing.T) {
+	bareURL := newBareRepo(t)
+	seedBareRepo(t, bareURL)
+	srv := newAuthRequiredGitServer(t, bareURL, "validuser", "validpass")
+
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	require.NoError(t, os.WriteFile(cfg, []byte(
+		"[credential]\n\thelper = \"!f() { echo username=validuser; echo password=validpass; }; f\"\n"), 0o644))
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+
+	g := gitcache.NewGitRunner()
+	err := g.Clone(t.TempDir(), srv.URL+"/remote.git", "", "main")
+	require.ErrorIs(t, err, gitcache.ErrGitAuthFailed, "the host credential helper supplied credentials")
+}

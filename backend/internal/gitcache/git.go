@@ -324,11 +324,18 @@ func (g *GitRunner) runEnv(dir string, identityEnv []string, args ...string) (st
 // error, and any error is passed through classifyGitError so
 // credential-rejection failures come back as ErrGitAuthFailed instead of an
 // opaque generic error.
+//
+// Every network command runs with credential helpers reset
+// (-c credential.helper=): credentials travel in the URL only, so a helper
+// configured on the host (e.g. osxkeychain) can never replay an operator's
+// stored credentials for a repo's remote. Callers put "--" before the remote
+// URL so a remote_url can never be parsed as a git option.
 func (g *GitRunner) runNetwork(dir string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	out, err := g.runCtx(ctx, dir, gitIdentityEnv("", "", "", ""), args...)
+	full := append([]string{"-c", "credential.helper="}, args...)
+	out, err := g.runCtx(ctx, dir, gitIdentityEnv("", "", "", ""), full...)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", fmt.Errorf("%w after %s: git %s: %v", ErrGitOpTimedOut, timeout, args[0], err)
@@ -336,6 +343,18 @@ func (g *GitRunner) runNetwork(dir string, timeout time.Duration, args ...string
 		return "", classifyGitError(err)
 	}
 	return out, nil
+}
+
+// gitSubcommand returns the git subcommand of args, skipping leading
+// "-c <name>=<value>" config overrides, for error messages.
+func gitSubcommand(args []string) string {
+	for len(args) >= 2 && args[0] == "-c" {
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
 }
 
 func (g *GitRunner) runCtx(ctx context.Context, dir string, identityEnv []string, args ...string) (string, error) {
@@ -357,7 +376,7 @@ func (g *GitRunner) runCtx(ctx context.Context, dir string, identityEnv []string
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w\n%s", args[0], err, errOut.String())
+		return "", fmt.Errorf("git %s: %w\n%s", gitSubcommand(args), err, errOut.String())
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -379,7 +398,7 @@ func (g *GitRunner) clone(dir, remoteURL, credJSON, branch, depthArg string) err
 	authedURL, applied := credentialedURLWithStatus(remoteURL, credJSON)
 	warnIfCredsUnusable(remoteURL, credJSON, applied)
 	timeout := g.cloneTimeout()
-	_, err := g.runNetwork("", timeout, "clone", depthArg, "--branch", branch, "--single-branch", authedURL, dir)
+	_, err := g.runNetwork("", timeout, "clone", depthArg, "--branch", branch, "--single-branch", "--", authedURL, dir)
 	if err != nil {
 		if errors.Is(err, ErrGitAuthFailed) || errors.Is(err, ErrGitOpTimedOut) {
 			// Not worth a second attempt: a bad branch name wouldn't produce
@@ -388,7 +407,7 @@ func (g *GitRunner) clone(dir, remoteURL, credJSON, branch, depthArg string) err
 			return err
 		}
 		firstErr := err
-		_, err = g.runNetwork("", timeout, "clone", depthArg, authedURL, dir)
+		_, err = g.runNetwork("", timeout, "clone", depthArg, "--", authedURL, dir)
 		if err != nil {
 			return fmt.Errorf("clone with branch %q failed (%v); branchless clone also failed: %w", branch, firstErr, err)
 		}
@@ -407,7 +426,7 @@ func (g *GitRunner) LsRemote(remoteURL, credJSON string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	_, err = g.runNetwork(dir, g.fetchTimeout(), "ls-remote", "--heads", authedURL)
+	_, err = g.runNetwork(dir, g.fetchTimeout(), "ls-remote", "--heads", "--", authedURL)
 	return err
 }
 
@@ -419,7 +438,7 @@ func (g *GitRunner) LsRemote(remoteURL, credJSON string) error {
 // permission rejection is classified as ErrGitAuthFailed by classifyGitError.
 func (g *GitRunner) PushDryRun(dir, remoteURL, credJSON, branch string) error {
 	authedURL := credentialedURL(remoteURL, credJSON)
-	_, err := g.runNetwork(dir, g.fetchTimeout(), "push", "--dry-run", authedURL, "HEAD:"+branch)
+	_, err := g.runNetwork(dir, g.fetchTimeout(), "push", "--dry-run", "--", authedURL, "HEAD:"+branch)
 	return classifyPushError(err)
 }
 
@@ -505,7 +524,7 @@ func (g *GitRunner) trustDirectory(dir string) error {
 func (g *GitRunner) FetchReset(dir, remoteURL, credJSON, branch string) error {
 	authedURL, applied := credentialedURLWithStatus(remoteURL, credJSON)
 	warnIfCredsUnusable(remoteURL, credJSON, applied)
-	if _, err := g.runNetwork(dir, g.fetchTimeout(), "fetch", "--depth=1", authedURL, branch); err != nil {
+	if _, err := g.runNetwork(dir, g.fetchTimeout(), "fetch", "--depth=1", "--", authedURL, branch); err != nil {
 		return err
 	}
 	_, err := g.run(dir, "reset", "--hard", "FETCH_HEAD")
@@ -523,7 +542,7 @@ func (g *GitRunner) InitializeIfEmpty(dir, remoteURL, credJSON, branch string) e
 		return fmt.Errorf("initial commit: %w", err)
 	}
 	authedURL := credentialedURL(remoteURL, credJSON)
-	if _, err := g.runNetwork(dir, g.fetchTimeout(), "push", authedURL, "HEAD:"+branch); err != nil {
+	if _, err := g.runNetwork(dir, g.fetchTimeout(), "push", "--", authedURL, "HEAD:"+branch); err != nil {
 		return fmt.Errorf("initial push: %w", classifyPushError(err))
 	}
 	return nil
@@ -555,7 +574,7 @@ func (g *GitRunner) AddCommitPush(dir, remoteURL, pushCredJSON, branch, message,
 		return "", err
 	}
 	authedURL := credentialedURL(remoteURL, pushCredJSON)
-	if _, err := g.runNetwork(dir, g.fetchTimeout(), "push", authedURL, "HEAD:"+branch); err != nil {
+	if _, err := g.runNetwork(dir, g.fetchTimeout(), "push", "--", authedURL, "HEAD:"+branch); err != nil {
 		return "", classifyPushError(err)
 	}
 	// Bound loose-object growth. A repo that's synced/commented on regularly

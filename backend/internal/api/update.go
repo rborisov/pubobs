@@ -98,7 +98,7 @@ type latestVersionFunc func(repoURL, branch string) (string, error)
 var LatestRemoteVersionFunc latestVersionFunc = defaultLatestRemoteVersion
 
 func defaultLatestRemoteVersion(repoURL, branch string) (string, error) {
-	out, err := exec.Command("git", "ls-remote", repoURL, "refs/heads/"+branch).Output()
+	out, err := exec.Command("git", "ls-remote", "--", repoURL, "refs/heads/"+branch).Output()
 	if err != nil {
 		return "", fmt.Errorf("check remote version: %w", err)
 	}
@@ -254,7 +254,7 @@ func (m *UpdateManager) run() {
 	defer os.RemoveAll(tmpDir)
 
 	m.setMessage("Downloading update")
-	if err := m.runCmd("", "git", "clone", "--branch", m.cfg.UpdateBranch, "--filter=blob:none", "--sparse", m.cfg.UpdateRepoURL, tmpDir); err != nil {
+	if err := m.runCmd("", "git", "clone", "--branch", m.cfg.UpdateBranch, "--filter=blob:none", "--sparse", "--", m.cfg.UpdateRepoURL, tmpDir); err != nil {
 		m.fail("Download update", err)
 		return
 	}

@@ -136,7 +136,7 @@ func (g *GitRunner) RemoteBranchHead(remoteURL, credJSON, branch string) (string
 	}
 	defer os.RemoveAll(dir)
 	ref := "refs/heads/" + branch
-	out, err := g.runNetwork(dir, g.fetchTimeout(), "ls-remote", authedURL, ref)
+	out, err := g.runNetwork(dir, g.fetchTimeout(), "ls-remote", "--", authedURL, ref)
 	if err != nil {
 		return "", err
 	}
