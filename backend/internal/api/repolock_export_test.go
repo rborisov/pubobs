@@ -69,3 +69,11 @@ func SetImportNormalizeHook(f func(stage string)) (restore func()) {
 	importNormalizeHook = f
 	return func() { importNormalizeHook = old }
 }
+
+// SetAssignStorageLockWait bounds how long a storage assignment waits for
+// in-flight writes to drain.
+func SetAssignStorageLockWait(d time.Duration) (restore func()) {
+	old := assignStorageLockWait
+	assignStorageLockWait = d
+	return func() { assignStorageLockWait = old }
+}

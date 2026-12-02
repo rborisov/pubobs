@@ -5,11 +5,16 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pubobs/backend/internal/auth"
 	"github.com/pubobs/backend/internal/jobs"
 )
+
+// assignStorageLockWait bounds how long a storage assignment waits for the
+// repo's in-flight writes (syncs, comments) to drain.
+var assignStorageLockWait = 30 * time.Second
 
 type assignStorageBody struct {
 	StorageDestinationID *string `json:"storage_destination_id"` // null = local
@@ -32,17 +37,38 @@ func handleAdminAssignRepoStorage(deps *Deps) http.HandlerFunc {
 			return
 		}
 		repoID := chi.URLParam(r, "id")
-		// Reassigns the destination an import or a native commit writes to:
-		// in flight against an import, routed by the row re-read after Begin.
-		repo, end, ok := beginRepoWrite(w, r, deps, repoID)
-		if !ok {
+		// Reassigns the destination imports and native commits write to, so
+		// it takes the repo's EXCLUSIVE lock (a shared Begin would not
+		// exclude a first native commit still uploading its blobs to the old
+		// destination: it would land there after the head check below and
+		// be stranded). Acquire refuses new writes and drains in-flight
+		// ones, so any first commit has either landed (head > 0 → 409) or
+		// starts after the row update and resolves the new destination.
+		// A repo held by an import is refused at once.
+		if migratingRepos.IsLocked(repoID) {
+			writeError(w, http.StatusServiceUnavailable, "repo is migrating")
 			return
 		}
-		defer end()
+		if !migratingRepos.Acquire(repoID, assignStorageLockWait) {
+			writeError(w, http.StatusServiceUnavailable, "repo is migrating or busy with a sync; try again")
+			return
+		}
+		// Released when the handler returns: the render/asset migration
+		// goroutine below does not need it.
+		defer migratingRepos.Release(repoID)
+		repo, err := deps.Store.GetRepo(r.Context(), repoID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "repo lookup failed")
+			return
+		}
+		if repo == nil {
+			writeError(w, http.StatusNotFound, "repo not found")
+			return
+		}
 		// Snapshot content (native history, including a git repo's leftover
 		// native history) is not migrated, so the destination may change
 		// only while the repo has no stored versions, whatever its backend.
-		// Read after Begin, like the row.
+		// Read under the lock, like the row.
 		head, err := deps.Store.SnapshotHead(r.Context(), repoID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "read snapshot head failed")
