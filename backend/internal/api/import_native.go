@@ -206,6 +206,13 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 		return ImportResult{}, err
 	}
 	succeeded = true
+	// Reads now come from the content store; drop the git clone so nothing
+	// can serve its stale copy.
+	if deps.Cache != nil {
+		if err := deps.Cache.Evict(repoID); err != nil {
+			log.Printf("[pubobs] import %s: evict git clone after the flip: %v", repoID, err)
+		}
+	}
 	return res, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/rand"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -38,12 +39,41 @@ func nativeContent(ctx context.Context, deps *Deps, repoID string) (*contentstor
 	return deps.Content(ctx, repoID)
 }
 
+// readNativeFile reads path from a native repo's content store head.
+func readNativeFile(ctx context.Context, deps *Deps, repoID, path string) ([]byte, error) {
+	cs, err := nativeContent(ctx, deps, repoID)
+	if err != nil {
+		return nil, err
+	}
+	data, _, err := cs.ReadFile(ctx, repoID, 0, path)
+	return data, err
+}
+
+// commentsRepo loads the repo for a comments read, writing 500 on a lookup
+// error and 404 when it does not exist, so the read never guesses a backend.
+func commentsRepo(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) (*model.Repo, bool) {
+	repo, err := deps.Store.GetRepo(r.Context(), repoID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "repo lookup failed")
+		return nil, false
+	}
+	if repo == nil {
+		writeError(w, http.StatusNotFound, "repo not found")
+		return nil, false
+	}
+	return repo, true
+}
+
 // readCommentsRaw returns a note's companion comments file. Native repos read
 // it from the content store head (missing file = no comments); git repos read
-// the local clone.
+// the local clone. A nil repo is an error: without its backend the read could
+// fall through to a stale clone of a native repo.
 func readCommentsRaw(ctx context.Context, deps *Deps, repo *model.Repo, repoID, notePath string) (string, error) {
 	path := gitcache.CommentsFilePath(notePath)
-	if repo != nil && repo.ContentBackend == contentBackendNative {
+	if repo == nil {
+		return "", fmt.Errorf("repo %q not found", repoID)
+	}
+	if repo.ContentBackend == contentBackendNative {
 		cs, err := nativeContent(ctx, deps, repoID)
 		if err != nil {
 			return "", err
@@ -53,6 +83,9 @@ func readCommentsRaw(ctx context.Context, deps *Deps, repo *model.Repo, repoID, 
 			return "", nil
 		}
 		return string(data), err
+	}
+	if deps.Cache == nil {
+		return "", errors.New("git cache unavailable")
 	}
 	return deps.Cache.ReadRawFile(repoID, path)
 }

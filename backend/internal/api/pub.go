@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pubobs/backend/internal/auth"
+	"github.com/pubobs/backend/internal/contentstore"
 	"github.com/pubobs/backend/internal/gitcache"
 	"github.com/pubobs/backend/internal/model"
 )
@@ -415,9 +416,12 @@ func resolveNoteHTML(ctx context.Context, deps *Deps, repo *model.Repo, notePath
 	}
 
 	// Legacy fallback: pre-encryption notes, or notes whose render blob was
-	// deleted during share/unshare heal and not yet re-synced.
+	// deleted during share/unshare heal and not yet re-synced. A native
+	// repo's source is its content store: a git clone left over from before
+	// an import is stale and never read.
+	native := repo.ContentBackend == contentBackendNative
 	htmlContent := ""
-	if deps.Cache != nil {
+	if deps.Cache != nil && !native {
 		htmlContent, _ = deps.Cache.ReadRenderedHTML(repoID, notePath)
 	}
 	if htmlContent == "" {
@@ -427,7 +431,16 @@ func resolveNoteHTML(ctx context.Context, deps *Deps, repo *model.Repo, notePath
 		return noteHTMLResult{HTMLContent: htmlContent}
 	}
 	if hasRepoAccess {
-		if md, err := readNoteMarkdownFromGit(ctx, deps, repo, notePath); err == nil && md != "" {
+		var md string
+		var err error
+		if native {
+			var data []byte
+			data, err = readNativeFile(ctx, deps, repoID, notePath)
+			md = string(data)
+		} else {
+			md, err = readNoteMarkdownFromGit(ctx, deps, repo, notePath)
+		}
+		if err == nil && md != "" {
 			return noteHTMLResult{HTMLContent: renderMarkdown(md)}
 		}
 		return noteHTMLResult{Pending: true}
@@ -446,7 +459,10 @@ func emailLocalPart(email string) string {
 }
 
 func handlePubComments(w http.ResponseWriter, r *http.Request, deps *Deps, repoID, notePath string) {
-	repo, _ := deps.Store.GetRepo(r.Context(), repoID)
+	repo, ok := commentsRepo(w, r, deps, repoID)
+	if !ok {
+		return
+	}
 	raw, err := readCommentsRaw(r.Context(), deps, repo, repoID, notePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read comments failed")
@@ -570,9 +586,26 @@ func handlePubGetAsset(deps *Deps) http.HandlerFunc {
 		}
 		if data == nil {
 			// Not in the asset store yet — likely synced before this feature
-			// shipped. Fall back to the git checkout and backfill so the next
+			// shipped. Fall back to the repo's source of truth (the content
+			// store head for native repos, the git checkout otherwise; never a
+			// leftover clone of a native repo) and backfill so the next
 			// request hits the fast path.
-			if deps.Cache != nil {
+			repo, rerr := deps.Store.GetRepo(r.Context(), repoID)
+			if rerr != nil {
+				writeError(w, http.StatusInternalServerError, "repo lookup failed")
+				return
+			}
+			if repo == nil {
+				writeError(w, http.StatusNotFound, "repo not found")
+				return
+			}
+			if repo.ContentBackend == contentBackendNative {
+				data, err = readNativeFile(r.Context(), deps, repoID, assetPath)
+				if err != nil && !errors.Is(err, contentstore.ErrNotFound) {
+					writeError(w, http.StatusInternalServerError, "asset read failed")
+					return
+				}
+			} else if deps.Cache != nil {
 				data, err = deps.Cache.ReadAsset(repoID, assetPath)
 			} else {
 				err = errors.New("asset not found")

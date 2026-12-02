@@ -138,7 +138,10 @@ func serveListComments(w http.ResponseWriter, r *http.Request, deps *Deps, claim
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	repo, _ := deps.Store.GetRepo(r.Context(), repoID)
+	repo, ok := commentsRepo(w, r, deps, repoID)
+	if !ok {
+		return
+	}
 	raw, err := readCommentsRaw(r.Context(), deps, repo, repoID, notePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read comments failed")
