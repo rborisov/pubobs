@@ -162,6 +162,7 @@ func Open(dsn string) (*sql.DB, error) {
 	for _, alter := range []string{
 		`ALTER TABLE repos ADD COLUMN content_backend TEXT NOT NULL DEFAULT 'git'`,
 		`ALTER TABLE note_snapshots ADD COLUMN seq INTEGER`,
+		`ALTER TABLE repos ADD COLUMN import_start_head INTEGER`,
 	} {
 		if _, err := db.Exec(alter); err != nil {
 			if !strings.Contains(err.Error(), "duplicate column name") {

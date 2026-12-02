@@ -99,6 +99,9 @@ var (
 	// importBlobBatchHook, if set (tests only), runs before each
 	// history-import blob read with the commit and the shas it reads.
 	importBlobBatchHook func(commit string, shas []string)
+	// importNormalizeHook, if set (tests only), runs with "before-commit"
+	// and "after-commit" around the comment normalization snapshot.
+	importNormalizeHook func(stage string)
 )
 
 // importToNative imports git repo repoID into native storage and flips it to
@@ -106,10 +109,21 @@ var (
 //
 // Cleanup rule: the snapshot head is read when the import starts (under the
 // lock). If it is 0 the repo has no native history, so leftovers of a crashed
-// import (content with no index row) are cleared first, and a failure removes
-// everything this import wrote. If it is above 0 (for example a repo that was
-// rolled back to git) existing snapshots are never deleted: the import appends
-// on top of them, and a failure leaves what it appended in place.
+// import (content with no index row) are cleared first, and a failure
+// (including a panic) removes everything this import wrote. If it is above 0
+// (for example a repo that was rolled back to git) existing snapshots are
+// never deleted: the import appends on top of them, and a failure leaves what
+// it appended in place.
+//
+// Crash safety: the start head is persisted as repos.import_start_head before
+// the first snapshot is written and cleared when the import ends (after the
+// flip, or after the failure cleanup). A marker still set at the start of an
+// import means the previous one died (process killed, container restarted).
+// Marker 0: everything in the snapshot store came from that import, so it is
+// all discarded and this import starts from head 0. Marker above 0: nothing
+// is deleted (the repo has real native history); the marker is cleared and
+// this import appends by the rule above, so a crash during such an import can
+// leave its partial history appended below the new one.
 func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportOpts) (ImportResult, error) {
 	if opts.History {
 		switch {
@@ -138,6 +152,9 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 	if err != nil {
 		return ImportResult{}, err
 	}
+	if err := recoverUnfinishedImport(ctx, deps, cs, repoID); err != nil {
+		return ImportResult{}, err
+	}
 	startHead, err := deps.Store.SnapshotHead(ctx, repoID)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("read snapshot head: %w", err)
@@ -152,6 +169,17 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("decrypt repo credentials: %w", err)
 	}
+
+	if err := deps.Store.SetImportStartHead(ctx, repoID, &startHead); err != nil {
+		return ImportResult{}, fmt.Errorf("record import start: %w", err)
+	}
+	succeeded := false
+	// Deferred so that a panic (recovered by a migration job) cleans up too.
+	defer func() {
+		if !succeeded {
+			cleanupFailedImport(context.WithoutCancel(ctx), deps, cs, repoID, startHead)
+		}
+	}()
 
 	g := gitcache.NewGitRunner()
 	if deps.Cache != nil {
@@ -174,21 +202,63 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 		err = deps.Store.SetContentBackend(ctx, repoID, contentBackendNative)
 	}
 	if err != nil {
-		if startHead == 0 {
-			// Cleanup must run even when the request context is gone.
-			if cerr := discardImportContent(context.WithoutCancel(ctx), deps, cs, repoID); cerr != nil {
-				log.Printf("[pubobs] import %s: cleanup after failure: %v", repoID, cerr)
-			}
-		} else {
-			log.Printf("[pubobs] import %s failed; snapshots 1..%d existed before it and are kept, anything it appended stays on top", repoID, startHead)
-		}
 		return ImportResult{}, err
+	}
+	succeeded = true
+	if err := deps.Store.SetImportStartHead(context.WithoutCancel(ctx), repoID, nil); err != nil {
+		// The repo is native now; a stale marker on it is never acted on
+		// (imports refuse native repos before reading it).
+		log.Printf("[pubobs] import %s: clear import marker after the flip: %v", repoID, err)
 	}
 	return res, nil
 }
 
-// importAuthor returns the index author id and display name of a head-only
-// import's snapshot: the repo owner, else the acting user.
+// recoverUnfinishedImport handles a marker left by an import that died (see
+// importToNative) and clears it.
+func recoverUnfinishedImport(ctx context.Context, deps *Deps, cs *contentstore.Store, repoID string) error {
+	marker, err := deps.Store.GetImportStartHead(ctx, repoID)
+	if err != nil {
+		return fmt.Errorf("read import marker: %w", err)
+	}
+	if marker == nil {
+		return nil
+	}
+	if *marker == 0 {
+		log.Printf("[pubobs] import %s: a previous import did not finish; discarding the snapshots it wrote", repoID)
+		if err := discardImportContent(ctx, deps, cs, repoID); err != nil {
+			return fmt.Errorf("discard unfinished import: %w", err)
+		}
+	} else {
+		log.Printf("[pubobs] import %s: a previous import started at snapshot %d did not finish; snapshots are kept and this import appends on top", repoID, *marker)
+	}
+	if err := deps.Store.SetImportStartHead(ctx, repoID, nil); err != nil {
+		return fmt.Errorf("clear import marker: %w", err)
+	}
+	return nil
+}
+
+// cleanupFailedImport undoes a failed import that started at startHead and
+// clears the marker. With startHead 0 everything is discarded; the marker is
+// kept if that fails, so the next import retries the discard. With startHead
+// above 0 nothing is deleted.
+func cleanupFailedImport(ctx context.Context, deps *Deps, cs *contentstore.Store, repoID string, startHead int64) {
+	if startHead == 0 {
+		if err := discardImportContent(ctx, deps, cs, repoID); err != nil {
+			log.Printf("[pubobs] import %s: cleanup after failure: %v (the next import retries it)", repoID, err)
+			return
+		}
+	} else {
+		log.Printf("[pubobs] import %s failed; snapshots 1..%d existed before it and are kept, anything it appended stays on top", repoID, startHead)
+	}
+	if err := deps.Store.SetImportStartHead(ctx, repoID, nil); err != nil {
+		log.Printf("[pubobs] import %s: clear import marker after failure: %v", repoID, err)
+	}
+}
+
+// importAuthor returns the index author id and display name of the
+// snapshots PubObs itself authors in an import: a head-only import's
+// snapshot and, in both modes, the comment normalization snapshot. It is the
+// repo owner, else the acting user.
 func importAuthor(ctx context.Context, deps *Deps, repo *model.Repo, actor string) (author, authorName string) {
 	author = actor
 	if repo.OwnerUserID != nil && *repo.OwnerUserID != "" {
@@ -516,8 +586,14 @@ func commitNormalizedComments(ctx context.Context, cs *contentstore.Store, repoI
 	if len(changes) != len(normalized) {
 		return fmt.Errorf("%w: normalized comment files are not all in the imported head", errImportVerify)
 	}
+	if importNormalizeHook != nil {
+		importNormalizeHook("before-commit")
+	}
 	if _, err := cs.Commit(ctx, repoID, changes, author, normalizeMessage, true, contentstore.WithAuthorName(authorName)); err != nil {
 		return fmt.Errorf("commit normalized comment records: %w", err)
+	}
+	if importNormalizeHook != nil {
+		importNormalizeHook("after-commit")
 	}
 	head, err := cs.Head(ctx, repoID)
 	if err != nil {

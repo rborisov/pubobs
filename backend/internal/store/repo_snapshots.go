@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -107,4 +108,40 @@ func (s *Store) DeleteRepoSnapshots(ctx context.Context, repoID string) error {
 		return fmt.Errorf("delete repo snapshots: %w", err)
 	}
 	return nil
+}
+
+// SetImportStartHead records (head != nil) or clears (nil) the marker of a
+// git → native import in progress: the snapshot head the import started
+// from. A marker still set when an import starts means the previous one
+// crashed before cleaning up.
+func (s *Store) SetImportStartHead(ctx context.Context, repoID string, head *int64) error {
+	var v any
+	if head != nil {
+		v = *head
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE repos SET import_start_head=? WHERE id=?`, v, repoID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return fmt.Errorf("repo %q not found", repoID)
+	}
+	return nil
+}
+
+// GetImportStartHead returns the import marker (see SetImportStartHead), nil
+// when no import is unfinished.
+func (s *Store) GetImportStartHead(ctx context.Context, repoID string) (*int64, error) {
+	var v sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT import_start_head FROM repos WHERE id=?`, repoID).Scan(&v)
+	if err == sql.ErrNoRows {
+		return nil, fmt.Errorf("repo %q not found", repoID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !v.Valid {
+		return nil, nil
+	}
+	return &v.Int64, nil
 }

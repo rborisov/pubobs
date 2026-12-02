@@ -82,3 +82,30 @@ func TestStoreDeleteRepoSnapshots(t *testing.T) {
 	require.Equal(t, int64(2), head)
 	require.NoError(t, s.DeleteRepoSnapshots(ctx, "nope")) // no rows: not an error
 }
+
+func TestImportStartHeadMarker(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	_, err := s.CreateRepo(ctx, "r1", "R", "", "", "main")
+	require.NoError(t, err)
+
+	got, err := s.GetImportStartHead(ctx, "r1")
+	require.NoError(t, err)
+	require.Nil(t, got, "a new repo has no unfinished import")
+
+	for _, v := range []int64{0, 7} {
+		v := v
+		require.NoError(t, s.SetImportStartHead(ctx, "r1", &v))
+		got, err = s.GetImportStartHead(ctx, "r1")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Equal(t, v, *got)
+	}
+	require.NoError(t, s.SetImportStartHead(ctx, "r1", nil))
+	got, err = s.GetImportStartHead(ctx, "r1")
+	require.NoError(t, err)
+	require.Nil(t, got)
+
+	_, err = s.GetImportStartHead(ctx, "nope")
+	require.Error(t, err, "unknown repo")
+}

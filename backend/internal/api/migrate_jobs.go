@@ -18,10 +18,13 @@ import (
 // Bulk git → native migration (spec §5.4) as an asynchronous job: one
 // background goroutine imports the chosen repos one after another with
 // importToNative, so a long history replay or many repos do not run into the
-// HTTP write timeout. Jobs live only in memory. A restart loses them, which is
-// safe: an interrupted import leaves its repo on git (a repo whose import
-// started from snapshot head 0 has its leftovers cleared by the next import).
-// There is no shutdown hook: the goroutine ends with the process.
+// HTTP write timeout. Jobs live only in memory and a restart loses them; there
+// is no shutdown hook, so the goroutine ends with the process. An interrupted
+// import leaves its repo on git (the flip is its last step). Its snapshots are
+// handled by the persisted repos.import_start_head marker (see
+// importToNative): the next import of a repo whose import started at head 0
+// discards everything it wrote; a repo that already had snapshots keeps them
+// and the partial append, and the next import appends on top.
 //
 // This does not use the repos.migration_* columns; those track storage
 // destination migrations.

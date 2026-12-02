@@ -61,3 +61,11 @@ func ResetMigrateJobs() (cleanup func()) {
 	migrateJobs.reset()
 	return migrateJobs.reset
 }
+
+// SetImportNormalizeHook installs f, run with "before-commit" and
+// "after-commit" around the comment normalization snapshot.
+func SetImportNormalizeHook(f func(stage string)) (restore func()) {
+	old := importNormalizeHook
+	importNormalizeHook = f
+	return func() { importNormalizeHook = old }
+}
