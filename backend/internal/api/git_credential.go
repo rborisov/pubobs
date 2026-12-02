@@ -6,13 +6,32 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pubobs/backend/internal/auth"
+	"github.com/pubobs/backend/internal/model"
 )
 
-// rejectNativeRepo writes a 400 and returns true when repoID is a native repo:
-// git credentials and remote settings do not apply to it.
-func rejectNativeRepo(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) bool {
+// loadRepoOrFail fetches the repo, writing 500 on a lookup error and 404 when
+// it does not exist, so callers never fall through to the git path blindly.
+func loadRepoOrFail(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) (*model.Repo, bool) {
 	repo, err := deps.Store.GetRepo(r.Context(), repoID)
-	if err == nil && repo != nil && repo.ContentBackend == contentBackendNative {
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "repo lookup failed")
+		return nil, false
+	}
+	if repo == nil {
+		writeError(w, http.StatusNotFound, "repo not found")
+		return nil, false
+	}
+	return repo, true
+}
+
+// rejectNativeRepo returns true (response already written) when repoID is a
+// native repo (400: git credentials do not apply) or the lookup failed/missed.
+func rejectNativeRepo(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) bool {
+	repo, ok := loadRepoOrFail(w, r, deps, repoID)
+	if !ok {
+		return true
+	}
+	if repo.ContentBackend == contentBackendNative {
 		writeError(w, http.StatusBadRequest, "git credentials do not apply to native repos")
 		return true
 	}

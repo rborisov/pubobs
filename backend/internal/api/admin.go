@@ -77,7 +77,9 @@ func handleAdminCreateRepo(deps *Deps) http.HandlerFunc {
 		if native {
 			if err := deps.Store.SetContentBackend(r.Context(), repo.ID, contentBackendNative); err != nil {
 				// Don't leave a half-created repo that would behave as git.
-				_ = deps.Store.DeleteRepo(r.Context(), repo.ID)
+				if derr := deps.Store.DeleteRepo(r.Context(), repo.ID); derr != nil {
+					log.Printf("[pubobs] rollback of half-created repo %s failed: %v", repo.ID, derr)
+				}
 				writeError(w, http.StatusInternalServerError, "create repo failed")
 				return
 			}
@@ -180,14 +182,24 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		if (body.RemoteURL != "" || body.Username != "" || body.Password != "") && rejectNativeRepo(w, r, deps, id) {
+		existing, ok := loadRepoOrFail(w, r, deps, id)
+		if !ok {
 			return
 		}
-		credJSON, _ := json.Marshal(map[string]string{"username": body.Username, "password": body.Password})
-		encCreds, err := auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "encrypt creds failed")
-			return
+		encCreds := ""
+		if existing.ContentBackend == contentBackendNative {
+			if body.RemoteURL != "" || body.Username != "" || body.Password != "" {
+				writeError(w, http.StatusBadRequest, "git credentials do not apply to native repos")
+				return
+			}
+		} else {
+			credJSON, _ := json.Marshal(map[string]string{"username": body.Username, "password": body.Password})
+			var err error
+			encCreds, err = auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "encrypt creds failed")
+				return
+			}
 		}
 		if err := deps.Store.UpdateRepo(r.Context(), id, body.Name, body.RemoteURL, encCreds, body.DefaultBranch); err != nil {
 			writeError(w, http.StatusInternalServerError, "update repo failed")
@@ -226,7 +238,11 @@ func handleAdminDeleteRepo(deps *Deps) http.HandlerFunc {
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
 			return
 		}
-		if repo, gerr := deps.Store.GetRepo(r.Context(), id); gerr == nil && repo != nil && repo.ContentBackend == contentBackendNative {
+		repo, ok := loadRepoOrFail(w, r, deps, id)
+		if !ok {
+			return
+		}
+		if repo.ContentBackend == contentBackendNative {
 			// Content first: on failure keep every DB row so the delete can be retried.
 			cs, cerr := nativeContent(r.Context(), deps, id)
 			if cerr == nil {
