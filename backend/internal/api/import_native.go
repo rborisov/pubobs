@@ -199,17 +199,13 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 		})
 	}
 	if err == nil {
+		// Flips the backend and clears the import marker in one statement.
 		err = deps.Store.SetContentBackend(ctx, repoID, contentBackendNative)
 	}
 	if err != nil {
 		return ImportResult{}, err
 	}
 	succeeded = true
-	if err := deps.Store.SetImportStartHead(context.WithoutCancel(ctx), repoID, nil); err != nil {
-		// The repo is native now; a stale marker on it is never acted on
-		// (imports refuse native repos before reading it).
-		log.Printf("[pubobs] import %s: clear import marker after the flip: %v", repoID, err)
-	}
 	return res, nil
 }
 

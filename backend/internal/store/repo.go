@@ -11,11 +11,22 @@ import (
 	"github.com/pubobs/backend/internal/model"
 )
 
+// CreateRepo creates a repo on the git content backend.
 func (s *Store) CreateRepo(ctx context.Context, id, name, remoteURL, encCreds, branch string) (*model.Repo, error) {
+	return s.CreateRepoWithBackend(ctx, id, name, remoteURL, encCreds, branch, "git")
+}
+
+// CreateRepoWithBackend creates a repo on the given content backend ("git" |
+// "native") in a single INSERT, so a crash can never leave a repo created on
+// the wrong backend.
+func (s *Store) CreateRepoWithBackend(ctx context.Context, id, name, remoteURL, encCreds, branch, backend string) (*model.Repo, error) {
+	if backend == "" {
+		return nil, fmt.Errorf("create repo: content backend is required")
+	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO repos (id, name, remote_url, encrypted_creds, default_branch, created_at)
-		VALUES (?,?,?,?,?,?)`,
-		id, name, remoteURL, encCreds, branch, time.Now().UTC(),
+		INSERT INTO repos (id, name, remote_url, encrypted_creds, default_branch, created_at, content_backend)
+		VALUES (?,?,?,?,?,?,?)`,
+		id, name, remoteURL, encCreds, branch, time.Now().UTC(), backend,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create repo: %w", err)

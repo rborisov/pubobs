@@ -73,10 +73,26 @@ func (s *Store) ListSnapshots(ctx context.Context, repoID string, limit int, bef
 	return out, rows.Err()
 }
 
-// SetContentBackend switches a repo's content backend ("git" | "native").
+// SetContentBackend switches a repo's content backend ("git" | "native") and,
+// in the same statement, clears the git → native import marker
+// (import_start_head): a marker surviving a flip would, after a manual
+// rollback to git, make the next import treat the repo's whole native history
+// as leftovers of a crashed import and discard it. Errors when no repo row
+// was updated.
 func (s *Store) SetContentBackend(ctx context.Context, repoID, backend string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE repos SET content_backend=? WHERE id=?`, backend, repoID)
-	return err
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE repos SET content_backend=?, import_start_head=NULL WHERE id=?`, backend, repoID)
+	if err != nil {
+		return fmt.Errorf("set content backend: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set content backend: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("repo %q not found", repoID)
+	}
+	return nil
 }
 
 // ListReposByBackend lists repos using the given content backend.

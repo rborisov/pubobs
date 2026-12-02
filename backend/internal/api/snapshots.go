@@ -12,7 +12,10 @@ import (
 	"github.com/pubobs/backend/internal/model"
 )
 
-const contentBackendNative = "native"
+const (
+	contentBackendNative = "native"
+	contentBackendGit    = "git"
+)
 
 const (
 	defaultSnapshotLimit = 50

@@ -109,3 +109,41 @@ func TestImportStartHeadMarker(t *testing.T) {
 	_, err = s.GetImportStartHead(ctx, "nope")
 	require.Error(t, err, "unknown repo")
 }
+
+func TestSetContentBackend_clearsImportMarkerAtomically(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	_, err := s.CreateRepo(ctx, "r1", "R", "https://x/r.git", "", "main")
+	require.NoError(t, err)
+	zero := int64(0)
+	require.NoError(t, s.SetImportStartHead(ctx, "r1", &zero))
+
+	require.NoError(t, s.SetContentBackend(ctx, "r1", "native"))
+	got, err := s.GetImportStartHead(ctx, "r1")
+	require.NoError(t, err)
+	require.Nil(t, got, "the flip must clear the import marker in the same statement")
+	r, err := s.GetRepo(ctx, "r1")
+	require.NoError(t, err)
+	require.Equal(t, "native", r.ContentBackend)
+}
+
+func TestSetContentBackend_unknownRepoErrors(t *testing.T) {
+	s := newTestStore(t)
+	require.Error(t, s.SetContentBackend(context.Background(), "nope", "native"))
+}
+
+func TestCreateRepoWithBackend(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	r, err := s.CreateRepoWithBackend(ctx, "r1", "R", "", "", "main", "native")
+	require.NoError(t, err)
+	require.Equal(t, "native", r.ContentBackend)
+	require.Equal(t, "", r.RemoteURL)
+
+	g, err := s.CreateRepoWithBackend(ctx, "r2", "R2", "https://x/r.git", "c", "main", "git")
+	require.NoError(t, err)
+	require.Equal(t, "git", g.ContentBackend)
+
+	_, err = s.CreateRepoWithBackend(ctx, "r3", "R3", "", "", "main", "")
+	require.Error(t, err, "a backend is required")
+}

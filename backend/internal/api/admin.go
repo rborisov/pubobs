@@ -69,20 +69,15 @@ func handleAdminCreateRepo(deps *Deps) http.HandlerFunc {
 				return
 			}
 		}
-		repo, err := deps.Store.CreateRepo(r.Context(), uuid.NewString(), body.Name, body.RemoteURL, encCreds, body.DefaultBranch)
+		backend := contentBackendGit
+		if native {
+			backend = contentBackendNative
+		}
+		// One INSERT: a crash can never leave a git repo with no remote.
+		repo, err := deps.Store.CreateRepoWithBackend(r.Context(), uuid.NewString(), body.Name, body.RemoteURL, encCreds, body.DefaultBranch, backend)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "create repo failed")
 			return
-		}
-		if native {
-			if err := deps.Store.SetContentBackend(r.Context(), repo.ID, contentBackendNative); err != nil {
-				// Don't leave a half-created repo that would behave as git.
-				if derr := deps.Store.DeleteRepo(r.Context(), repo.ID); derr != nil {
-					log.Printf("[pubobs] rollback of half-created repo %s failed: %v", repo.ID, derr)
-				}
-				writeError(w, http.StatusInternalServerError, "create repo failed")
-				return
-			}
 		}
 		if err := deps.Store.SetRepoOwner(r.Context(), repo.ID, claims.UserID); err != nil {
 			log.Printf("[pubobs] set repo owner on create %s: %v", repo.ID, err)
