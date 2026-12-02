@@ -149,6 +149,11 @@ func handleReadSnapshotFile(deps *Deps) http.HandlerFunc {
 
 // handleRestore writes a new snapshot from an old one (whole repo, or just
 // body.path). Editor role.
+//
+// Restore only writes content: it does not prune note rows or render blobs
+// of notes absent from the restored manifest, so after a whole-repo restore
+// such notes can stay listed with their last render. Restore is API-only in
+// v1.
 func handleRestore(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoID, cs, ok := nativeRepo(deps, w, r, "editor")

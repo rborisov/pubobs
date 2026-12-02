@@ -94,7 +94,7 @@ func GenerateNoteKey() (string, error) {
 
 // GetOrCreateNoteKey returns the note's current encryption key, generating
 // and persisting one if it doesn't have one yet. The write is guarded by a
-// WHERE encryption_key=” clause so two near-simultaneous callers can't each
+// WHERE encryption_key='' clause so two near-simultaneous callers can't each
 // mint a different key and disagree about which one is actually stored:
 // whichever UPDATE lands first wins, and the loser re-reads to return the
 // same key the winner persisted.
