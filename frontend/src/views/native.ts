@@ -239,7 +239,9 @@ export function wireBackupButton(button: HTMLButtonElement, errEl: HTMLElement, 
 
 // ---- read-only versions list ----
 
-export function versionsSection(repoId: string, users: User[]): HTMLElement {
+// onLoaded, if given, receives the number of versions listed once they load
+// (not called when the list fails to load).
+export function versionsSection(repoId: string, users: User[], onLoaded?: (count: number) => void): HTMLElement {
   const sec = document.createElement('div');
   sec.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   const h = document.createElement('div');
@@ -253,6 +255,7 @@ export function versionsSection(repoId: string, users: User[]): HTMLElement {
 
   listSnapshots(repoId, 20).then((rows: Snapshot[]) => {
     body.innerHTML = '';
+    onLoaded?.(rows.length);
     if (rows.length === 0) {
       body.textContent = 'No versions yet.';
       return;

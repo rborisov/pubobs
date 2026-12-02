@@ -41,6 +41,9 @@ export async function repoDetailView(id: string): Promise<HTMLElement> {
 function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: User[], destinations: StorageDestination[]): void {
   wrap.innerHTML = '';
   const native = isNative(repo);
+  // Whether the native repo has stored versions: null until the versions
+  // list loads (or if it fails to), which keeps the storage selector locked.
+  let nativeHasVersions: boolean | null = null;
 
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:24px';
@@ -93,7 +96,10 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     backupRow.appendChild(backupBtn);
     backupRow.appendChild(backupErr);
     wrap.appendChild(backupRow);
-    wrap.appendChild(versionsSection(repo.id, users));
+    wrap.appendChild(versionsSection(repo.id, users, (count) => {
+      nativeHasVersions = count > 0;
+      renderStorage();
+    }));
   }
 
   const storageSection = document.createElement('div');
@@ -120,13 +126,16 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
       select.appendChild(opt);
     }
     select.value = repo.storage_destination_id ?? '';
-    select.disabled = repo.migration_status === 'running' || native;
+    // A native repo's destination can change only while it has no stored
+    // versions; until the versions list has loaded it stays read-only.
+    const nativeLocked = native && nativeHasVersions !== false;
+    select.disabled = repo.migration_status === 'running' || nativeLocked;
     row.appendChild(select);
     storageSection.appendChild(row);
-    if (native) {
+    if (native && nativeHasVersions === true) {
       const fixed = document.createElement('div');
       fixed.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
-      fixed.textContent = 'Fixed for native repos';
+      fixed.textContent = 'Fixed once the repository has stored versions';
       storageSection.appendChild(fixed);
     }
 
