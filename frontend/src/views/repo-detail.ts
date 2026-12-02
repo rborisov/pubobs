@@ -5,6 +5,7 @@ import {
   type Repo, type RepoAccess, type User, type StorageDestination,
 } from '../api';
 import { navigate } from '../router';
+import { isNative, storageBadge, openMigrateDialog, wireBackupButton, versionsSection } from './native';
 
 export async function repoDetailView(id: string): Promise<HTMLElement> {
   const wrap = document.createElement('div');
@@ -24,7 +25,7 @@ export async function repoDetailView(id: string): Promise<HTMLElement> {
     users = allUsers;
     destinations = dests;
   } catch (e: unknown) {
-    wrap.innerHTML = `<p style="color:#c00">${e instanceof Error ? e.message : String(e)}</p>`;
+    wrap.innerHTML = `<p style="color:#c00">${esc(e instanceof Error ? e.message : String(e))}</p>`;
     return wrap;
   }
 
@@ -39,6 +40,7 @@ export async function repoDetailView(id: string): Promise<HTMLElement> {
 
 function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: User[], destinations: StorageDestination[]): void {
   wrap.innerHTML = '';
+  const native = isNative(repo);
 
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:24px';
@@ -46,15 +48,33 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     <a href="#/repos" style="color:#64748b;text-decoration:none;font-size:0.875rem">← Repos</a>
     <h2 style="margin:0;font-size:1.25rem;flex:1">${esc(repo.name)}</h2>
   `;
+  header.querySelector('h2')!.insertAdjacentElement('afterend', storageBadge(repo));
   const editBtn = mkBtn('Edit', 'ghost');
   const delBtn = mkBtn('Delete', 'danger');
+  if (!native) {
+    const migrateBtn = mkBtn('Migrate to PubObs storage', 'ghost');
+    migrateBtn.addEventListener('click', () => {
+      openMigrateDialog(repo, () => {
+        void listRepos().then(repos => {
+          const fresh = repos.find(r => r.id === repo.id);
+          if (fresh) Object.assign(repo, fresh);
+          render(wrap, repo, accessList, users, destinations);
+        }).catch(e => alert(e instanceof Error ? e.message : String(e)));
+      });
+    });
+    header.appendChild(migrateBtn);
+  }
   header.appendChild(editBtn);
   header.appendChild(delBtn);
   wrap.appendChild(header);
 
   const card = document.createElement('div');
   card.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
-  card.innerHTML = `
+  card.innerHTML = native ? `
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:#475569">
+      <span style="font-weight:600">Storage backend</span><span>PubObs storage</span>
+    </div>
+  ` : `
     <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:#475569">
       <span style="font-weight:600">Remote</span><span>${esc(repo.remote_url)}</span>
       <span style="font-weight:600">Branch</span><span>${esc(repo.default_branch)}</span>
@@ -62,6 +82,19 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     </div>
   `;
   wrap.appendChild(card);
+
+  if (native) {
+    const backupRow = document.createElement('div');
+    backupRow.style.cssText = 'margin-bottom:24px';
+    const backupBtn = mkBtn('Download backup (.zip)', 'ghost');
+    const backupErr = document.createElement('div');
+    backupErr.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-top:8px';
+    wireBackupButton(backupBtn, backupErr, repo);
+    backupRow.appendChild(backupBtn);
+    backupRow.appendChild(backupErr);
+    wrap.appendChild(backupRow);
+    wrap.appendChild(versionsSection(repo.id, users));
+  }
 
   const storageSection = document.createElement('div');
   storageSection.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
@@ -87,9 +120,15 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
       select.appendChild(opt);
     }
     select.value = repo.storage_destination_id ?? '';
-    select.disabled = repo.migration_status === 'running';
+    select.disabled = repo.migration_status === 'running' || native;
     row.appendChild(select);
     storageSection.appendChild(row);
+    if (native) {
+      const fixed = document.createElement('div');
+      fixed.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
+      fixed.textContent = 'Fixed for native repos';
+      storageSection.appendChild(fixed);
+    }
 
     const errEl = document.createElement('div');
     errEl.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-top:8px';
@@ -236,6 +275,8 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
       }
     });
 
+    if (native) return; // git credentials and strict mode do not apply to native repos
+
     const strictRow = document.createElement('label');
     strictRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:16px;font-weight:600;color:#475569;cursor:pointer';
     const checkbox = document.createElement('input');
@@ -280,7 +321,7 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
 
   const openEditForm = (): void => {
     editWrap.innerHTML = '';
-    editWrap.appendChild(repoEditForm(repo, async (data) => {
+    editWrap.appendChild(repoEditForm(repo, native, async (data) => {
       await updateRepo(repo.id, data);
       const repos = await listRepos();
       const fresh = repos.find(r => r.id === repo.id);
@@ -402,19 +443,20 @@ function grantForm(users: User[], onGrant: (userId: string, role: string) => Pro
 
 type EditData = { name: string; remote_url: string; default_branch: string; username: string; password: string };
 
-function repoEditForm(repo: Repo, onSave: (d: EditData) => Promise<void>, onCancel: () => void): HTMLElement {
+function repoEditForm(repo: Repo, native: boolean, onSave: (d: EditData) => Promise<void>, onCancel: () => void): HTMLElement {
   const wrap = document.createElement('div');
   wrap.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:20px;margin-bottom:16px';
   const inp = 'width:100%;padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;margin-top:4px';
-  wrap.innerHTML = `
-    <h3 style="margin:0 0 16px;font-size:1rem">Edit repo</h3>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-      <label>Name<br><input name="name" value="${esc(repo.name)}" style="${inp}"></label>
+  const gitFields = native ? '' : `
       <label>Remote URL<br><input name="remote_url" value="${esc(repo.remote_url)}" style="${inp}"></label>
       <label>Default branch<br><input name="default_branch" value="${esc(repo.default_branch)}" style="${inp}"></label>
       <div></div>
       <label>Git username<br><input name="username" style="${inp}" placeholder="leave blank to keep existing"></label>
-      <label>Password / token<br><input name="password" type="password" style="${inp}" placeholder="leave blank to keep existing"></label>
+      <label>Password / token<br><input name="password" type="password" style="${inp}" placeholder="leave blank to keep existing"></label>`;
+  wrap.innerHTML = `
+    <h3 style="margin:0 0 16px;font-size:1rem">Edit repo</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <label>Name<br><input name="name" value="${esc(repo.name)}" style="${inp}"></label>${gitFields}
     </div>
     <div style="margin-top:16px;display:flex;gap:8px">
       <button class="save" style="padding:8px 20px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer">Save</button>
@@ -424,11 +466,15 @@ function repoEditForm(repo: Repo, onSave: (d: EditData) => Promise<void>, onCanc
   `;
   wrap.querySelector('.cancel')!.addEventListener('click', onCancel);
   wrap.querySelector('.save')!.addEventListener('click', async () => {
-    const v = (n: string) => (wrap.querySelector(`[name="${n}"]`) as HTMLInputElement).value.trim();
+    const v = (n: string) => ((wrap.querySelector(`[name="${n}"]`) as HTMLInputElement | null)?.value ?? '').trim();
     const errEl = wrap.querySelector('.err') as HTMLElement;
     try {
       errEl.style.display = 'none';
-      await onSave({ name: v('name'), remote_url: v('remote_url'), default_branch: v('default_branch'), username: v('username'), password: v('password') });
+      // Native repos have no remote, credentials or branch to change; the
+      // server rejects git settings for them and the existing branch is kept.
+      await onSave(native
+        ? { name: v('name'), remote_url: '', default_branch: repo.default_branch, username: '', password: '' }
+        : { name: v('name'), remote_url: v('remote_url'), default_branch: v('default_branch'), username: v('username'), password: v('password') });
     } catch (e: unknown) {
       errEl.textContent = e instanceof Error ? e.message : String(e);
       errEl.style.display = 'inline';

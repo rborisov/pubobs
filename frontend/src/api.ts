@@ -11,6 +11,7 @@ export interface Repo {
   owner_user_id?: string | null;
   owner_email?: string | null;
   strict_credentials?: boolean;
+  content_backend?: string; // "git" | "native" (absent on older servers = git)
 }
 
 export interface RepoAccess {
@@ -90,14 +91,16 @@ const REQUEST_TIMEOUT_MS = 20000;
  * caller's promise — and the router's full-page spinner — hanging forever
  * with no feedback. This aborts and raises a clear error instead.
  */
-async function fetchWithTimeout(input: string, init: RequestInit = {}): Promise<Response> {
+export class RequestTimeoutError extends Error {}
+
+async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(input, { ...init, signal: controller.signal });
   } catch (e: unknown) {
     if (e instanceof DOMException && e.name === 'AbortError') {
-      throw new Error('Request timed out — please check your connection and try again.');
+      throw new RequestTimeoutError('Request timed out — please check your connection and try again.');
     }
     throw e;
   } finally {
@@ -126,7 +129,7 @@ export function applyTokenResponse(data: TokenResponse): void {
   });
 }
 
-async function authedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+async function authedFetch(input: string, init: RequestInit = {}, timeoutMs?: number): Promise<Response> {
   if (tokenStore.isExpired()) await refreshTokens();
   const t = tokenStore.get()!;
   const resp = await fetchWithTimeout(input, {
@@ -135,7 +138,7 @@ async function authedFetch(input: string, init: RequestInit = {}): Promise<Respo
       ...init.headers,
       Authorization: `Bearer ${t.accessToken}`,
     },
-  });
+  }, timeoutMs);
   if (resp.status === 401) {
     tokenStore.clear();
     location.hash = '#/login';
@@ -170,8 +173,8 @@ export async function listRepos(): Promise<Repo[]> {
 }
 
 export async function createRepo(body: {
-  name: string; remote_url: string; default_branch: string;
-  username: string; password: string;
+  name: string; remote_url: string; default_branch?: string;
+  username?: string; password?: string;
 }): Promise<{ id: string; name: string }> {
   return json(await authedFetch('/api/admin/repos', {
     method: 'POST',
@@ -588,4 +591,121 @@ export async function assignRepoStorage(repoId: string, destinationId: string | 
     const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
     throw new Error((err as { error?: string }).error ?? `HTTP ${resp.status}`);
   }
+}
+
+
+// ---- Native repository storage ----
+
+export interface MigrateOptions {
+  history: boolean;
+  max_commits: number;
+}
+
+export interface MigrateResult {
+  snapshots: number;
+  files: number;
+  comment_files_normalized: number;
+  history_commits?: number;
+  skipped_history_entries?: { total: number; examples: string[] };
+}
+
+export const MIGRATION_MAY_STILL_RUN =
+  'The migration may still be running on the server; check the repository again in a few minutes.';
+
+// A synchronous migration can run for minutes; allow far longer than the
+// default request timeout before giving up on the browser side.
+const MIGRATE_TIMEOUT_MS = 15 * 60 * 1000;
+
+export async function migrateRepoToNative(id: string, opts: MigrateOptions): Promise<MigrateResult> {
+  let resp: Response;
+  try {
+    resp = await authedFetch(`/api/admin/repos/${id}/migrate-native`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts),
+    }, MIGRATE_TIMEOUT_MS);
+  } catch (e: unknown) {
+    // Timeout or dropped connection (e.g. a proxy cutting a long request):
+    // the server keeps going, so do not report a plain failure.
+    if (e instanceof RequestTimeoutError || e instanceof TypeError) {
+      throw new Error(MIGRATION_MAY_STILL_RUN);
+    }
+    throw e;
+  }
+  return json<MigrateResult>(resp);
+}
+
+export interface MigrateJobRepo {
+  id: string;
+  name: string;
+  state: string; // "pending" | "running" | "done" | "failed" | "skipped"
+  snapshots: number;
+  files: number;
+  history_commits: number;
+  comment_files_normalized: number;
+  error: string;
+}
+
+export interface MigrateJob {
+  job_id?: string;
+  state: string; // "running" | "done" | "idle"
+  started_at?: string;
+  finished_at?: string | null;
+  repos?: MigrateJobRepo[];
+}
+
+/** Starts a bulk job. On 409 (a job is already running) resolves with that job's id and alreadyRunning=true. */
+export async function startMigrateJob(opts: MigrateOptions): Promise<{ job_id: string; alreadyRunning: boolean }> {
+  const resp = await authedFetch('/api/admin/repos/migrate-native', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(opts),
+  });
+  if (resp.status === 409) {
+    const data = await resp.json().catch(() => ({})) as { job_id?: string };
+    if (data.job_id) return { job_id: data.job_id, alreadyRunning: true };
+  }
+  const data = await json<{ job_id: string }>(resp);
+  return { job_id: data.job_id, alreadyRunning: false };
+}
+
+export async function getLatestMigrateJob(): Promise<MigrateJob> {
+  return json<MigrateJob>(await authedFetch('/api/admin/repos/migrate-native'));
+}
+
+export async function getMigrateJob(jobId: string): Promise<MigrateJob> {
+  return json<MigrateJob>(await authedFetch(`/api/admin/repos/migrate-native/${encodeURIComponent(jobId)}`));
+}
+
+export interface Snapshot {
+  seq: number;
+  parent: number;
+  author: string; // user id
+  message: string;
+  file_count: number;
+  created_at: string;
+}
+
+export async function listSnapshots(repoId: string, limit = 20): Promise<Snapshot[]> {
+  return json<Snapshot[]>(await authedFetch(`/api/repos/${repoId}/snapshots?limit=${limit}`));
+}
+
+/** Downloads export.zip (needs the bearer header, so fetch -> blob -> anchor). */
+export async function downloadRepoBackup(repoId: string, repoName: string): Promise<void> {
+  const resp = await authedFetch(`/api/repos/${repoId}/export.zip`, {}, 5 * 60 * 1000);
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+    throw new Error((err as { error?: string }).error ?? `HTTP ${resp.status}`);
+  }
+  const blob = await resp.blob();
+  const safe = repoName.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'repo';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safe}-backup-${stamp}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }

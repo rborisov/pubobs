@@ -1,4 +1,5 @@
-import { listRepos, createRepo, deleteRepo, importRepo, setRepoGuestAccess, type Repo, type Me } from '../api';
+import { storageBadge, isNative, openMigrateDialog } from './native';
+import { downloadRepoBackup, listRepos, createRepo, deleteRepo, importRepo, setRepoGuestAccess, type Repo, type Me } from '../api';
 
 export async function reposView(me: Me): Promise<HTMLElement> {
   const wrap = document.createElement('div');
@@ -65,7 +66,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
 
   const table = document.createElement('table');
   table.innerHTML = `<thead><tr>
-    <th>Name</th><th>Remote</th><th>Branch</th><th>Owner</th>
+    <th>Name</th><th>Storage</th><th>Remote</th><th>Branch</th><th>Owner</th>
     <th title="Whether this server currently has a local working copy of the repo (created automatically the first time it's synced, browsed, or imported).">Status</th>
     <th>Guest</th><th></th>
   </tr></thead>`;
@@ -86,13 +87,17 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
     link.textContent = repo.name;
     nameCell.appendChild(link);
 
+    const native = isNative(repo);
+    const storageCell = document.createElement('td');
+    storageCell.appendChild(storageBadge(repo));
+
     const remoteCell = document.createElement('td');
     remoteCell.style.cssText = 'color:#555;font-size:0.8rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-    remoteCell.title = repo.remote_url;
-    remoteCell.textContent = repo.remote_url;
+    remoteCell.title = native ? '' : repo.remote_url;
+    remoteCell.textContent = native ? '—' : repo.remote_url;
 
     const branchCell = document.createElement('td');
-    branchCell.textContent = repo.default_branch;
+    branchCell.textContent = native ? '—' : repo.default_branch;
 
     const ownerCell = document.createElement('td');
     ownerCell.style.cssText = 'color:#555;font-size:0.8rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
@@ -100,11 +105,11 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
     ownerCell.title = repo.owner_email ?? 'No owner set';
 
     const statusCell = document.createElement('td');
-    statusCell.textContent = repo.is_cloned ? '● cloned' : '○ not cloned yet';
-    statusCell.title = repo.is_cloned
+    statusCell.textContent = native ? '—' : repo.is_cloned ? '● cloned' : '○ not cloned yet';
+    statusCell.title = native ? 'Stored in PubObs; there is no git working copy.' : repo.is_cloned
       ? 'This server has a local working copy of the repo, ready to serve.'
       : 'No local copy yet — this happens automatically on first sync, browse, or Import.';
-    statusCell.style.color = repo.is_cloned ? '#16a34a' : '#94a3b8';
+    statusCell.style.color = !native && repo.is_cloned ? '#16a34a' : '#94a3b8';
 
     const guestCell = document.createElement('td');
     if (canManage) {
@@ -143,7 +148,34 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
       importBtn.style.marginRight = '8px';
       const delBtn = mkBtn('Delete', 'link-danger');
       actionsCell.appendChild(editLink);
-      actionsCell.appendChild(importBtn);
+      if (!native) actionsCell.appendChild(importBtn);
+      if (native) {
+        const backupBtn = mkBtn('Backup', 'link');
+        backupBtn.title = 'Download a .zip backup of the current files';
+        backupBtn.style.marginRight = '8px';
+        backupBtn.addEventListener('click', async () => {
+          backupBtn.disabled = true;
+          backupBtn.textContent = 'Preparing…';
+          try {
+            await downloadRepoBackup(repo.id, repo.name);
+          } catch (e: unknown) {
+            alert(e instanceof Error ? e.message : String(e));
+          } finally {
+            backupBtn.textContent = 'Backup';
+            backupBtn.disabled = false;
+          }
+        });
+        actionsCell.appendChild(backupBtn);
+      } else {
+        const migrateBtn = mkBtn('Migrate to PubObs storage', 'link');
+        migrateBtn.style.marginRight = '8px';
+        migrateBtn.addEventListener('click', () => {
+          openMigrateDialog(repo, () => {
+            void listRepos().then(fresh => renderTable(container, fresh, me)).catch(e => alert(e instanceof Error ? e.message : String(e)));
+          });
+        });
+        actionsCell.appendChild(migrateBtn);
+      }
       actionsCell.appendChild(delBtn);
 
       importBtn.addEventListener('click', async () => {
@@ -173,6 +205,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
     }
 
     row.appendChild(nameCell);
+    row.appendChild(storageCell);
     row.appendChild(remoteCell);
     row.appendChild(branchCell);
     row.appendChild(ownerCell);
@@ -213,15 +246,22 @@ function repoForm(
 
   const fields: Array<{ name: string; label: string; placeholder: string; type?: string; value?: string }> = [
     { name: 'name',           label: 'Name',              placeholder: 'my-blog',                          value: existing?.name ?? '' },
-    { name: 'remote_url',     label: 'Remote URL',        placeholder: 'https://github.com/user/repo.git', value: existing?.remote_url ?? '' },
+    { name: 'remote_url',     label: 'Remote URL (optional)', placeholder: 'https://github.com/user/repo.git', value: existing?.remote_url ?? '' },
     { name: 'default_branch', label: 'Default branch',    placeholder: 'main',                             value: existing?.default_branch ?? 'main' },
     { name: '_spacer',        label: '',                  placeholder: '' },
     { name: 'username',       label: 'Git username',      placeholder: existing ? 'leave blank to keep' : '' },
     { name: 'password',       label: 'Password / token',  placeholder: existing ? 'leave blank to keep' : '', type: 'password' },
   ];
+  const gitOnly = new Set(['default_branch', '_spacer', 'username', 'password']);
+  const gitOnlyEls: HTMLElement[] = [];
 
   for (const f of fields) {
-    if (f.name === '_spacer') { grid.appendChild(document.createElement('div')); continue; }
+    if (f.name === '_spacer') {
+      const sp = document.createElement('div');
+      gitOnlyEls.push(sp);
+      grid.appendChild(sp);
+      continue;
+    }
     const label = document.createElement('label');
     label.style.cssText = 'font-family:system-ui,sans-serif;font-size:0.8rem;font-weight:500;color:#374151';
     label.textContent = f.label;
@@ -234,9 +274,26 @@ function repoForm(
       'display:block;width:100%;margin-top:4px;padding:6px 10px;' +
       'border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem';
     label.appendChild(input);
+    if (gitOnly.has(f.name)) gitOnlyEls.push(label);
     grid.appendChild(label);
   }
   wrap.appendChild(grid);
+
+  // Creating: an empty remote URL makes a repository stored in PubObs, which
+  // has no remote, branch or credentials, so hide those fields.
+  if (!existing) {
+    const hint = document.createElement('div');
+    hint.style.cssText = 'margin-top:10px;font-size:0.8rem;color:#475569';
+    hint.textContent = 'Leave the remote URL empty to create a repository stored in PubObs (recommended).';
+    wrap.appendChild(hint);
+    const urlInput = grid.querySelector('input[name="remote_url"]') as HTMLInputElement;
+    const syncGit = (): void => {
+      const show = urlInput.value.trim() !== '';
+      for (const el of gitOnlyEls) el.style.display = show ? '' : 'none';
+    };
+    urlInput.addEventListener('input', syncGit);
+    syncGit();
+  }
 
   const footer = document.createElement('div');
   footer.style.cssText = 'margin-top:16px;display:flex;gap:8px;align-items:center';
@@ -260,13 +317,18 @@ function repoForm(
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
     try {
-      await onSave({
-        name: val('name'),
-        remote_url: val('remote_url'),
-        default_branch: val('default_branch'),
-        username: val('username'),
-        password: val('password'),
-      });
+      const remoteUrl = val('remote_url');
+      if (!val('name')) throw new Error('Name is required');
+      // Empty URL = native repo: send no git settings or credentials at all.
+      await onSave(remoteUrl === ''
+        ? { name: val('name'), remote_url: '', default_branch: '', username: '', password: '' }
+        : {
+            name: val('name'),
+            remote_url: remoteUrl,
+            default_branch: val('default_branch'),
+            username: val('username'),
+            password: val('password'),
+          });
     } catch (e: unknown) {
       errSpan.textContent = e instanceof Error ? e.message : String(e);
       errSpan.style.display = 'inline';

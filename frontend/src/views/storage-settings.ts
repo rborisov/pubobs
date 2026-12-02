@@ -4,6 +4,7 @@ import {
   type StorageDestination, type StorageDestinationInput, type StorageUsage,
 } from '../api';
 import { loadingRow } from '../spinner';
+import { bulkMigratePanel } from './native';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -201,6 +202,9 @@ export async function storageSettingsView(): Promise<HTMLElement> {
 
   await reloadUsage();
   await reloadDestinations();
+  // Instance-admin-only page (the Storage nav entry and the backing
+  // endpoints are admin-only).
+  wrap.appendChild(bulkMigratePanel());
   return wrap;
 }
 

@@ -11,7 +11,7 @@ The installer sets up Docker, configures nginx, and obtains a TLS certificate au
 
 # PubObs — VPS Deployment Guide
 
-PubObs is a self-hosted publishing platform for Obsidian notes. It clones your Git repositories, serves notes to readers, and handles authentication via OIDC.
+PubObs is a self-hosted publishing platform for Obsidian notes. It stores your notes either in PubObs itself (native repositories) or in a Git repository it clones, serves notes to readers, and handles authentication via OIDC.
 
 ---
 
@@ -205,6 +205,7 @@ PUBOBS_YANDEX_CLIENT_SECRET=
 PUBOBS_RENDER_STORE=local                    # or "s3"
 PUBOBS_RENDER_DIR=/data/renders              # used when RENDER_STORE=local
 PUBOBS_ASSET_DIR=/data/assets                # used when RENDER_STORE=local
+PUBOBS_CONTENT_DIR=/data/content             # native repo content when stored locally; default /data/content if /data exists, else ~/.pubobs/content
 
 # S3-compatible render storage (bootstrap default only, required when RENDER_STORE=s3)
 PUBOBS_S3_ENDPOINT=s3.amazonaws.com
@@ -282,6 +283,136 @@ After first boot, manage storage from the admin panel:
 
 ---
 
+## Native repository storage
+
+A repository can be **native**: its notes and data files live in PubObs
+itself instead of in a Git remote that PubObs clones. This is the recommended
+way to create new repositories.
+
+How it differs from a git-remote repository:
+
+- **One credential.** Users sign in to PubObs only; there is no Git remote,
+  token or per-editor git credential to manage. (The git remote, credential and
+  strict-mode settings are hidden for native repos.)
+- **Linear versions.** Every sync that changes something becomes a numbered
+  version (snapshot) with author, time and message. There are no branches and
+  no merges. Concurrent edits to the same note are detected by the server and
+  the plugin keeps your copy next to the note as a `*.pubobs-conflict` file
+  instead of overwriting anything.
+- **Content store.** File contents are kept in the content store of the
+  repo's storage destination: local disk under `PUBOBS_CONTENT_DIR`
+  (`/data/content` in the container) or the `content/` prefix of the assigned
+  S3 destination. The storage destination of a native repo is fixed.
+- **Encrypted at rest.** Content is encrypted with the server's asset
+  encryption key before it is written (see "Back up the server key" below).
+
+### Creating a native repository
+
+In the admin UI choose **+ New repo**, enter a name and **leave the remote URL
+empty**. With a remote URL the repo is created as a git-remote repo, as before.
+
+The Obsidian plugin must be **0.4.0 or newer** to sync native repos. Older
+plugins are accepted unchecked for one release and rejected after that, so
+update the plugin on every device.
+
+### Migrating an existing git repository
+
+On a git repo's page (or in the repos list) a repo admin or instance admin can
+choose **Migrate to PubObs storage**. Two modes:
+
+- **Current files only** (fast): one version containing the files at the
+  remote's head.
+- **Include history**: replays the last N commits as versions (default 500,
+  at most 5000), oldest first.
+
+What is converted: the notes and data files at head (and, in history mode, the
+files of each replayed commit). What is **not**: branches and merges (history becomes one linear sequence of
+versions) and executable bits (all files
+become plain files).
+
+While the import runs the repository is **write-locked** (writes such as plugin
+sync are refused with a "busy" error for that time). The git remote is
+**never modified or deleted** and remains your backup. Comment records are
+normalized into the native format during the import. After the import has been
+verified against the remote the repo is switched to native.
+
+The single-repo migration is synchronous and can take minutes on a large
+repository; if your browser or a proxy times out, the migration may still be
+running on the server, so check the repo again after a few minutes.
+
+Retrying is safe. If the server stops in the middle of an import, the repo is
+still a git repo (the switch is the last step). A crash marker records where the
+import began: when the repo had no versions before, the next import throws away
+everything the interrupted one wrote and starts clean; when it already had
+versions, those are kept and the next import appends on top.
+
+Instance admins can migrate everything at once from the **Storage** page
+(**Migrate all git repositories**), or via the API (instance admin token):
+
+```text
+POST /api/admin/repos/migrate-native        {"history":false,"max_commits":0,"repo_ids":["..."]}   -> 202 {"job_id"}
+GET  /api/admin/repos/migrate-native                                                              -> latest job, or {"state":"idle"}
+GET  /api/admin/repos/migrate-native/{job_id}                                                     -> per-repo state and results
+```
+
+`repo_ids` is optional (default: every git repo). Repos are imported one after
+another; one failing does not stop the rest. Only one job runs at a time (a
+second start returns 409 with the running job's id). Jobs are kept in memory
+and a server restart loses them; repos not yet imported simply stay on git.
+The per-repo endpoint is `POST /api/admin/repos/{id}/migrate-native` with
+`{"history":bool,"max_commits":n}`.
+
+### Export, history and restore
+
+- **Backup download:** a native repo's page has **Download backup (.zip)**
+  (API: `GET /api/repos/{id}/export.zip`, reader role) with the current files.
+- **History:** `GET /api/repos/{id}/snapshots` lists versions (newest first),
+  `GET /api/repos/{id}/snapshots/{seq}/files/{path}` returns one file as of that
+  version. The admin UI shows the latest versions read-only.
+- **Restore:** `POST /api/repos/{id}/restore` with `{"seq":N}` (whole repo) or
+  `{"seq":N,"path":"note.md"}` (one file), editor role, writes that earlier
+  state as a **new** version, so no history is lost. There is no restore button
+  in the UI yet.
+
+### Back up the server key and the database
+
+> **Important: PubObs does not back these up for you.** The content store is
+> encrypted with a server key that exists only in the SQLite database. If you
+> lose the key **and** the database, the stored content (including everything in
+> S3) is **unrecoverable**. Keep off-server copies of both, and of `.env`.
+
+- Encryption key: column `asset_encryption_key` of table `storage_settings`.
+- Database: `/opt/pubobs/backend/data/db/pubobs.db` (the `./data/db` volume).
+- Secrets: `/opt/pubobs/backend/.env` (`PUBOBS_SECRET_KEY` and OIDC settings).
+
+On the VPS (install `sqlite3` with `sudo apt install sqlite3` if missing):
+
+```bash
+cd /opt/pubobs/backend
+# consistent copy of the database, safe while PubObs is running
+sqlite3 data/db/pubobs.db ".backup '/tmp/pubobs-$(date +%F).db'"
+# the key on its own (store it in a password manager)
+sqlite3 data/db/pubobs.db "SELECT asset_encryption_key FROM storage_settings;"
+# copy the backup and .env off the server, e.g.
+scp /tmp/pubobs-*.db .env you@backup-host:pubobs-backup/
+```
+
+Repeat after changes (the key is generated once on first boot and does not
+change, but the database does). If you use local content storage also back up
+`data/content/` (it must be on a persistent volume such as
+`./data/content:/data/content`), and the `renders/` and `assets/` data as you
+did before. Content stored in S3 is covered by your S3 provider's own
+durability and backups.
+
+### Limitations
+
+- Run **one** PubObs server process per set of repos. Several processes
+  against the same database and content store are unsupported (write coordination happens inside the process).
+- No branches or merges in native repos; no per-file executable bit.
+- Restore is API-only for now.
+
+---
+
 ## File layout on VPS
 
 ```text
@@ -294,7 +425,8 @@ After first boot, manage storage from the admin panel:
         ├── db/pubobs.db      ← SQLite database
         ├── repos/            ← cloned repo cache
         ├── renders/          ← encrypted render blobs
-        └── assets/           ← media assets (images, etc.)
+        ├── assets/           ← media assets (images, etc.)
+        └── content/          ← native repo content (local storage destination)
 ```
 
 ---
