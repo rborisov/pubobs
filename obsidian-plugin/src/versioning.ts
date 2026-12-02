@@ -76,7 +76,9 @@ export function conflictCopyPath(vaultPath: string, ver: string): string {
 export function bothChangedNoticeText(repoName: string, paths: string[]): string {
   return `PubObs: ${paths.length} file(s) in "${repoName}" changed both here and on the server: ${listPaths(paths)}. ` +
     `The server's version was saved next to each as "<name>.server-<version>.${CONFLICT_COPY_EXTENSION}", and your ` +
-    'local version will be published on this sync (the server keeps the overwritten version in its history, so nothing is lost).';
+    'local version will be published on the next successful sync (the server keeps the overwritten version in its ' +
+    'history, so nothing is lost). Obsidian hides these copies unless "Detect all file extensions" is on ' +
+    '(Settings → Files and links).';
 }
 
 export function restoredNoticeText(repoName: string, paths: string[]): string {

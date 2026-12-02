@@ -398,6 +398,9 @@ describe('SyncManager.syncRepo', () => {
     const client = makeMockClient([
       { path: 'notes/pulled-then-deleted.md', content: '# Pulled', sha: 'new-remote-sha' },
     ]);
+    // Let the restored note render, so the push phase really runs.
+    app.metadataCache.getFileCache = jest.fn().mockReturnValue({ frontmatter: {} });
+    (client as any).getNoteKey = jest.fn().mockResolvedValue('AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE');
     const settings = makeSettings({ 'repo-1': { 'notes/pulled-then-deleted.md': 'old-pull-sha' } });
     const save = jest.fn().mockResolvedValue(undefined);
     const manager = new SyncManager(app as any, client as any, settings as any, save);
@@ -405,8 +408,10 @@ describe('SyncManager.syncRepo', () => {
     await manager.syncRepo('repo-1');
 
     expect(app.vault.create).toHaveBeenCalledWith('Published/notes/pulled-then-deleted.md', '# Pulled');
-    const call = (client.sync as jest.Mock).mock.calls[0];
-    if (call) expect(call[1].deleted_paths).toEqual([]);
+    // The restored note is re-pushed (its pull is new to the push phase), and
+    // that push must not carry a deletion of it.
+    expect(client.sync).toHaveBeenCalled();
+    expect((client.sync as jest.Mock).mock.calls[0][1].deleted_paths).toEqual([]);
   });
 
   test('sends deleted_paths for a pulled-then-deleted file even without syncHashes entry', async () => {
@@ -1587,6 +1592,115 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
 
   // Delete vs modify: deleted here, changed on the server since. The server
   // wins — its version comes back and no deletion is sent.
+  // A server stand-in that enforces base_ver like the native backend: any
+  // file or deletion whose base_ver differs from the listed ver is a 409.
+  function enforceBaseVers(client: ReturnType<typeof makeClient>, remote: Array<{ path: string; sha: string }>) {
+    client.sync.mockImplementation(async (_repo: string, p: any) => {
+      const vers = new Map(remote.map(r => [r.path, r.sha]));
+      const bad = [...p.files, ...p.data_files, ...p.deleted_paths]
+        .filter((x: { path: string; base_ver: string }) => (vers.get(x.path) ?? '') !== x.base_ver)
+        .map((x: { path: string }) => x.path);
+      if (bad.length > 0) {
+        throw Object.assign(new Error('conflict'), { status: 409, body: { error: 'conflict', paths: bad } });
+      }
+      return { commit_sha: '8', seq: 8, note_keys: {} };
+    });
+  }
+
+  // One remote note failing to write must not throw away what the rest of
+  // the pull decided (adopted bases), or the push goes out with stale bases
+  // and is refused on every sync.
+  test('a note that fails to write during the pull does not lose adopted bases', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Mine' });
+    const remote = [
+      { path: 'notes/bad.md', content: '# Bad', sha: 'badbadbad' },
+      { path: 'notes/a.md', content: '# Theirs', sha: 'theirs00abcdef' },
+    ];
+    const client = makeClient(remote);
+    enforceBaseVers(client, remote);
+    const realCreate = app.vault.create.getMockImplementation()!;
+    app.vault.create.mockImplementation(async (p: string, c: string) => {
+      if (p === 'Published/notes/bad.md') throw new Error('illegal file name');
+      return realCreate(p, c);
+    });
+    const settings = makeSettings({ 'notes/a.md': 'base' }, { 'notes/a.md': fnv1aForTest('# Base') });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(payloadOf(client, 0).files[0].base_ver).toBe('theirs00abcdef');
+    await expect(client.sync.mock.results[0].value).resolves.toBeDefined();
+    expect(notices().some(n => n.includes('notes/bad.md') && n.includes('illegal file name'))).toBe(true);
+    expect(notices().filter(n => n.includes('pubobs-conflict'))).toHaveLength(1);
+    expect(contents.get('Published/notes/a.md')).toBe('# Mine');
+
+    // The server now holds the pushed version; the next sync is clean.
+    remote[1] = { path: 'notes/a.md', content: '# Mine', sha: await gitBlobSha('# Mine') };
+    client.listFiles.mockResolvedValue(remote);
+    notices().length = 0;
+    await manager.syncRepo('repo-1');
+    expect(notices().some(n => n.includes('newer changes'))).toBe(false);
+  });
+
+  // A note pulled but never pushed has no syncHashes entry; its pulled ver
+  // still tells whether it was edited since.
+  test('local edits to a pulled-but-never-pushed note are kept when the server changes it', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Edited' });
+    const client = makeClient([{ path: 'notes/a.md', content: '# Theirs', sha: 'theirs00abcdef' }]);
+    const settings = makeSettings({ 'notes/a.md': await gitBlobSha('# Pulled') });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(contents.get('Published/notes/a.md')).toBe('# Edited');
+    expect(contents.get('Published/notes/a.md.server-theirs0.pubobs-conflict')).toBe('# Theirs');
+    expect(payloadOf(client).files[0].base_ver).toBe('theirs00abcdef');
+  });
+
+  test('a pulled-but-never-pushed note without local edits is still pulled over', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Pulled' });
+    const client = makeClient([{ path: 'notes/a.md', content: '# Theirs', sha: 'theirs00abcdef' }]);
+    const settings = makeSettings({ 'notes/a.md': await gitBlobSha('# Pulled') });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(contents.get('Published/notes/a.md')).toBe('# Theirs');
+    expect([...contents.keys()].some(k => k.includes('pubobs-conflict'))).toBe(false);
+  });
+
+  // Both sides made the same edit: nothing to preserve, so no copy, no Notice.
+  test('identical local and server content is adopted silently', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Same', 'Published/d.csv': 'same' });
+    const client = makeClient([{ path: 'notes/a.md', content: '# Same', sha: await gitBlobSha('# Same') }]);
+    client.listDataFiles.mockResolvedValue({ files: [{ path: 'd.csv', content: 'same', sha: await gitBlobSha('same'), size: 4 }], skipped: [] });
+    const settings = makeSettings(
+      { 'notes/a.md': 'base', 'd.csv': 'base-csv' },
+      { 'notes/a.md': fnv1aForTest('# Base'), 'd.csv': fnv1aForTest('base csv') },
+    );
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect([...contents.keys()].some(k => k.includes('pubobs-conflict'))).toBe(false);
+    expect(notices().some(n => n.includes('pubobs-conflict'))).toBe(false);
+    expect(payloadOf(client).files[0].base_ver).toBe(await gitBlobSha('# Same'));
+    expect(payloadOf(client).data_files[0].base_ver).toBe(await gitBlobSha('same'));
+  });
+
+  test('the both-changed Notice says when the local version is published and how to see the copies', async () => {
+    const { app } = makeVault({ 'Published/notes/a.md': '# Mine' });
+    const client = makeClient([{ path: 'notes/a.md', content: '# Theirs', sha: 'theirs00abcdef' }]);
+    const settings = makeSettings({ 'notes/a.md': 'base' }, { 'notes/a.md': fnv1aForTest('# Base') });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    const n = notices().find(x => x.includes('pubobs-conflict'))!;
+    expect(n).toContain('next successful sync');
+    expect(n).toContain('Detect all file extensions');
+  });
+
   test('delete-vs-modify restores the server version and sends no deletion', async () => {
     const { app, contents } = makeVault({ 'Published/keep.md': '# keep' });
     const client = makeClient([{ path: 'notes/a.md', content: '# Theirs', sha: 'theirs00abcdef' }]);

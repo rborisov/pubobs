@@ -147,6 +147,7 @@ export class SyncManager {
 
     // ── Pull phase ──────────────────────────────────────────────────────────────
     const notice = new Notice('PubObs: checking for remote changes…', 0);
+    let pullState: Record<string, string> | undefined;
     try {
       const remoteFiles = await this.client.listFiles(repoId);
       const storedPullSHAs: Record<string, string> = { ...(this.settings.pullSHAs[repoId] ?? {}) };
@@ -161,98 +162,110 @@ export class SyncManager {
       const restoring = new Set<string>();
       const restored: string[] = [];
 
+      // Persist whatever this pull decides even if something below throws:
+      // a lost adopted base would send the push out with a stale base_ver
+      // and have it refused on every sync.
+      pullState = storedPullSHAs;
+
       for (const file of noteFiles) {
-        if (storedPullSHAs[file.path] === file.sha) continue;
+        // Isolate each file, like the data-file loop below: one note that
+        // fails to read or write must not abort the pull.
+        try {
+          if (storedPullSHAs[file.path] === file.sha) continue;
 
-        // Don't overwrite local unsynchronised changes with the server version.
-        // If the local file hash differs from what was last pushed, the user has
-        // made edits since the last sync — skip the pull to preserve them.
-        const vaultPathForCheck = repoPathToVaultPath(file.path, vaultFolder, subfolder);
-        const existingForCheck = this.app.vault.getAbstractFileByPath(vaultPathForCheck);
-        if (existingForCheck instanceof TFile) {
-          const localContent = await this.app.vault.read(existingForCheck);
-          const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
-          if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
-            if (!adoptIfServerHoldsLastPush(storedPullSHAs, file, lastSyncedHash)
-              && await this.saveConflictCopy(vaultPathForCheck, file)) {
-              // Both changed. The server version is preserved in the conflict
-              // copy (and in server history), so its ver becomes the base and
-              // the local version is published by this sync's push.
-              storedPullSHAs[file.path] = file.sha;
-              bothChanged.push(file.path);
+          // Don't overwrite local unsynchronised changes with the server version.
+          // If the local file hash differs from what was last pushed, the user has
+          // made edits since the last sync — skip the pull to preserve them.
+          const vaultPathForCheck = repoPathToVaultPath(file.path, vaultFolder, subfolder);
+          const existingForCheck = this.app.vault.getAbstractFileByPath(vaultPathForCheck);
+          if (existingForCheck instanceof TFile) {
+            const localContent = await this.app.vault.read(existingForCheck);
+            const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
+            if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
+              if (await this.resolveBothChanged(vaultPathForCheck, file, localContent, lastSyncedHash, storedPullSHAs)) {
+                bothChanged.push(file.path);
+              }
+              continue;
             }
-            continue;
+          } else if (
+            (this.settings.syncHashes[repoId] ?? {})[file.path] !== undefined
+            || (this.settings.pullSHAs[repoId] ?? {})[file.path] !== undefined
+          ) {
+            // No local file exists at this path, but this vault previously
+            // pushed or pulled it (syncHashes / pullSHAs entry). That means
+            // the file was deleted or renamed locally and the deletion just
+            // hasn't reached the remote yet (e.g. a prior push failed) — NOT
+            // that this is genuine new content authored elsewhere. Treat it as
+            // a pending deletion: don't resurrect it here. The push phase
+            // below will still see this
+            // path missing from the vault and re-attempt the deletion on the
+            // remote — provided the server still holds exactly what this vault
+            // last pushed: its ver is then the deletion's base_ver. Otherwise
+            // the server changed the file since (delete vs modify): the server
+            // wins, so fall through and restore its version into the vault.
+            if (adoptIfServerHoldsLastPush(storedPullSHAs, file, (this.settings.syncHashes[repoId] ?? {})[file.path])) {
+              continue;
+            }
+            restoring.add(file.path);
           }
-        } else if (
-          (this.settings.syncHashes[repoId] ?? {})[file.path] !== undefined
-          || (this.settings.pullSHAs[repoId] ?? {})[file.path] !== undefined
-        ) {
-          // No local file exists at this path, but this vault previously
-          // pushed or pulled it (syncHashes / pullSHAs entry). That means
-          // the file was deleted or renamed locally and the deletion just
-          // hasn't reached the remote yet (e.g. a prior push failed) — NOT
-          // that this is genuine new content authored elsewhere. Treat it as
-          // a pending deletion: don't resurrect it here, and drop any stale
-          // pull-SHA cache for it. The push phase below will still see this
-          // path missing from the vault and re-attempt the deletion on the
-          // remote — provided the server still holds exactly what this vault
-          // last pushed: its ver is then the deletion's base_ver. Otherwise
-          // the server changed the file since (delete vs modify): the server
-          // wins, so fall through and restore its version into the vault.
-          if (adoptIfServerHoldsLastPush(storedPullSHAs, file, (this.settings.syncHashes[repoId] ?? {})[file.path])) {
-            continue;
-          }
-          restoring.add(file.path);
-        }
 
-        const required = parseFrontmatterPlugins(file.content)
-          .filter(p => PLUGIN_PATTERNS.some(pp => pp.id === p.id));
-        if (required.length > 0) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const manifests = (this.app as any).plugins?.manifests ?? {};
-          const missing = required
-            .filter(p => {
-              const installedVersion: string | undefined = manifests[p.id]?.version;
-              return !installedVersion || !semverGte(installedVersion, p.version);
-            })
-            .map(p => {
-              const entry = PLUGIN_PATTERNS.find(pp => pp.id === p.id);
-              return entry ? `${entry.name} v${p.version}` : `${p.id} v${p.version}`;
-            });
-          if (missing.length > 0) {
-            incompatible.push({ path: file.path, missing, content: file.content, sha: file.sha });
-            if (restoring.delete(file.path)) {
-              // Not restored after all (it needs plugins this vault lacks).
-              // Forget the local deletion entirely so it is never sent: the
-              // server's newer version must not be deleted against a stale
-              // base, and the next sync offers it like any new remote note.
-              delete storedPullSHAs[file.path];
-              delete (this.settings.syncHashes[repoId] ?? {})[file.path];
-              delete (this.settings.noteKeys?.[repoId] ?? {})[file.path];
+          const required = parseFrontmatterPlugins(file.content)
+            .filter(p => PLUGIN_PATTERNS.some(pp => pp.id === p.id));
+          if (required.length > 0) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const manifests = (this.app as any).plugins?.manifests ?? {};
+            const missing = required
+              .filter(p => {
+                const installedVersion: string | undefined = manifests[p.id]?.version;
+                return !installedVersion || !semverGte(installedVersion, p.version);
+              })
+              .map(p => {
+                const entry = PLUGIN_PATTERNS.find(pp => pp.id === p.id);
+                return entry ? `${entry.name} v${p.version}` : `${p.id} v${p.version}`;
+              });
+            if (missing.length > 0) {
+              incompatible.push({ path: file.path, missing, content: file.content, sha: file.sha });
+              if (restoring.delete(file.path)) {
+                // Not restored after all (it needs plugins this vault lacks).
+                this.forgetLocalDeletion(repoId, file.path, storedPullSHAs);
+              }
+              continue;
             }
-            continue;
           }
+          toPull.push(file);
+        } catch (e) {
+          const reason = e instanceof Error ? e.message : String(e);
+          console.error(`[PubObs] failed to check "${file.path}" for pulling: ${reason}`, e);
+          new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
         }
-        toPull.push(file);
       }
 
       let pulled = 0;
       let pulledData = 0;
       for (const file of toPull) {
-        const vaultPath = repoPathToVaultPath(file.path, vaultFolder, subfolder);
-        const dir = vaultPath.split('/').slice(0, -1).join('/');
-        if (dir && !this.app.vault.getAbstractFileByPath(dir)) {
-          await this.app.vault.createFolder(dir);
+        try {
+          const vaultPath = repoPathToVaultPath(file.path, vaultFolder, subfolder);
+          const dir = vaultPath.split('/').slice(0, -1).join('/');
+          if (dir && !this.app.vault.getAbstractFileByPath(dir)) {
+            await this.app.vault.createFolder(dir);
+          }
+          const existing = this.app.vault.getAbstractFileByPath(vaultPath);
+          if (existing instanceof TFile) {
+            await this.app.vault.modify(existing, file.content);
+          } else {
+            await this.app.vault.create(vaultPath, file.content);
+          }
+          storedPullSHAs[file.path] = file.sha;
+          if (restoring.has(file.path)) restored.push(file.path);
+          pulled++;
+        } catch (e) {
+          const reason = e instanceof Error ? e.message : String(e);
+          console.error(`[PubObs] failed to pull "${file.path}": ${reason}`, e);
+          new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
+          // A delete-vs-modify restore that failed: never send the stale
+          // deletion; the next sync offers the server version again.
+          if (restoring.has(file.path)) this.forgetLocalDeletion(repoId, file.path, storedPullSHAs);
         }
-        const existing = this.app.vault.getAbstractFileByPath(vaultPath);
-        if (existing instanceof TFile) {
-          await this.app.vault.modify(existing, file.content);
-        } else {
-          await this.app.vault.create(vaultPath, file.content);
-        }
-        storedPullSHAs[file.path] = file.sha;
-        if (restoring.has(file.path)) restored.push(file.path);
-        pulled++;
       }
       this.settings.pullSHAs[repoId] = storedPullSHAs;
       await this.saveSettings();
@@ -286,9 +299,7 @@ export class SyncManager {
                 const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
                 if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
                   // Same "both changed" resolution as notes.
-                  if (!adoptIfServerHoldsLastPush(storedPullSHAs, file, lastSyncedHash)
-                    && await this.saveConflictCopy(vaultPath, file)) {
-                    storedPullSHAs[file.path] = file.sha;
+                  if (await this.resolveBothChanged(vaultPath, file, localContent, lastSyncedHash, storedPullSHAs)) {
                     bothChanged.push(file.path);
                   }
                   continue;
@@ -313,11 +324,17 @@ export class SyncManager {
                 const deletedHere =
                   (this.settings.syncHashes[repoId] ?? {})[file.path] !== undefined
                   || (this.settings.pullSHAs[repoId] ?? {})[file.path] !== undefined;
-                const dir = vaultPath.split('/').slice(0, -1).join('/');
-                if (dir && !this.app.vault.getAbstractFileByPath(dir)) {
-                  await this.app.vault.createFolder(dir);
+                try {
+                  const dir = vaultPath.split('/').slice(0, -1).join('/');
+                  if (dir && !this.app.vault.getAbstractFileByPath(dir)) {
+                    await this.app.vault.createFolder(dir);
+                  }
+                  await this.app.vault.create(vaultPath, file.content);
+                } catch (e) {
+                  // Never send the stale deletion of a restore that failed.
+                  if (deletedHere) this.forgetLocalDeletion(repoId, file.path, storedPullSHAs);
+                  throw e;
                 }
-                await this.app.vault.create(vaultPath, file.content);
                 if (deletedHere) restored.push(file.path);
               }
               storedPullSHAs[file.path] = file.sha;
@@ -384,6 +401,8 @@ export class SyncManager {
       const reason = e instanceof Error ? e.message : String(e);
       console.error('[PubObs] pull phase failed:', e);
       new Notice(`PubObs: pull failed — ${reason}. Continuing with local push…`, 10000);
+    } finally {
+      if (pullState) this.settings.pullSHAs[repoId] = pullState;
     }
 
     // ── Push phase ────────────────────────────────────────────────────────────
@@ -660,6 +679,42 @@ export class SyncManager {
   }
 
   /**
+   * Resolves a file changed both locally (unpushed edits) and on the server
+   * (ver differs from the remembered one) by adopting the server ver as the
+   * base, so the local version is published by the next successful push.
+   * Silent when the server holds this vault's last push or the very same
+   * content as the local file; otherwise the server version is first saved
+   * as a conflict copy. Returns true when a conflict copy is in place (the
+   * caller reports it); false when adopted silently, or when the copy could
+   * not be written — then nothing is adopted and the push may 409.
+   */
+  private async resolveBothChanged(
+    vaultPath: string, remote: { path: string; content: string; sha: string },
+    localContent: string, lastSyncedHash: string | undefined, vers: Record<string, string>,
+  ): Promise<boolean> {
+    if (adoptIfServerHoldsLastPush(vers, remote, lastSyncedHash)) return false;
+    if (await gitBlobSha(localContent) === remote.sha) {
+      vers[remote.path] = remote.sha;
+      return false;
+    }
+    if (!await this.saveConflictCopy(vaultPath, remote)) return false;
+    vers[remote.path] = remote.sha;
+    return true;
+  }
+
+  /**
+   * Forgets that this vault ever had `path`, so a local deletion of it is
+   * never sent. Used when a delete-vs-modify restore did not happen: the
+   * server's newer version must not be deleted against a stale base, and the
+   * next sync offers it like any new remote file.
+   */
+  private forgetLocalDeletion(repoId: string, path: string, vers: Record<string, string>): void {
+    delete vers[path];
+    delete (this.settings.syncHashes[repoId] ?? {})[path];
+    delete (this.settings.noteKeys?.[repoId] ?? {})[path];
+  }
+
+  /**
    * Saves the server's version of a "both changed" file next to the local
    * one (see conflictCopyPath) so it is not lost when the local version is
    * pushed over it. An existing copy of the same server ver is left as is.
@@ -828,13 +883,18 @@ export class SyncManager {
  * Whether a local file has edits that have not been pushed. It has none when
  * its hash matches the last push (syncHashes), or when its bytes are exactly
  * the ver this vault last pulled or pushed (e.g. pulled, but the push that
- * would have recorded its hash was refused). A file never pushed has no
- * syncHashes entry and is treated as unedited, as before.
+ * would have recorded its hash was refused). A file never pushed (no
+ * syncHashes entry) is edited iff it differs from the ver it was pulled at;
+ * with neither, it is treated as unedited, as before.
  */
 async function hasUnpushedEdits(
   localContent: string, lastSyncedHash: string | undefined, knownVer: string | undefined,
 ): Promise<boolean> {
-  if (lastSyncedHash === undefined || fnv1a(localContent) === lastSyncedHash) return false;
+  if (lastSyncedHash === undefined) {
+    // Never pushed: compare with the ver it was pulled at, if any.
+    return knownVer !== undefined && await gitBlobSha(localContent) !== knownVer;
+  }
+  if (fnv1a(localContent) === lastSyncedHash) return false;
   if (knownVer !== undefined && await gitBlobSha(localContent) === knownVer) return false;
   return true;
 }
