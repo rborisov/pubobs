@@ -21,6 +21,7 @@ import (
 // BaseVer on every item is the ver the client last pulled or pushed for that
 // path ("" = new). It is only checked for native repos, and only when the
 // request says "versioned": true (see handleSync); git repos ignore it.
+// Assets accept a base_ver but it is never checked (last writer wins).
 
 type syncAssetPayload struct {
 	Path    string `json:"path"`
@@ -214,14 +215,12 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		}
 
 		cacheAssets := make([]gitcache.SyncAsset, 0, len(payload.Assets))
-		assetBaseVers := make([]string, 0, len(payload.Assets))
 		for _, a := range payload.Assets {
 			data, err := base64.StdEncoding.DecodeString(a.Content)
 			if err != nil {
 				continue // skip malformed assets
 			}
 			cacheAssets = append(cacheAssets, gitcache.SyncAsset{Path: a.Path, Content: data})
-			assetBaseVers = append(assetBaseVers, a.BaseVer)
 		}
 
 		user, err := deps.Store.GetUserByID(r.Context(), claims.UserID)
@@ -245,8 +244,13 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			for _, d := range keptDataFiles {
 				changes = append(changes, contentstore.Change{Path: d.Path, Content: []byte(d.Content), BaseVer: d.BaseVer})
 			}
-			for i, a := range cacheAssets {
-				changes = append(changes, contentstore.Change{Path: a.Path, Content: a.Content, BaseVer: assetBaseVers[i]})
+			// Assets are last-writer-wins: they are never pulled, so the
+			// plugin cannot know their ver, and an empty base_ver on a changed
+			// asset (e.g. _pubobs/obsidian.css) would 409 forever. Any asset
+			// base_ver is ignored. Notes, data files and deletions keep the
+			// per-file check.
+			for _, a := range cacheAssets {
+				changes = append(changes, contentstore.Change{Path: a.Path, Content: a.Content, Force: true})
 			}
 			for _, d := range payload.DeletedPaths {
 				changes = append(changes, contentstore.Change{Path: d.Path, BaseVer: d.BaseVer, Delete: true})

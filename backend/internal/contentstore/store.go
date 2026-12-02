@@ -47,6 +47,10 @@ type Change struct {
 	Content []byte
 	BaseVer string
 	Delete  bool
+	// Force skips the base-ver check for this change (last writer wins).
+	// Writing content identical to the head's is still a no-op, and other
+	// changes in the same commit are still checked.
+	Force bool
 }
 
 // ConflictError lists the paths whose BaseVer did not match the head.
@@ -142,8 +146,10 @@ type commitReq struct {
 // path equals BaseVer (absent in head and BaseVer "" = new file). Writing
 // content identical to the head's, or deleting an absent path, is a no-op
 // and never conflicts. Any conflict fails the whole request with
-// *ConflictError and nothing is written. If no change is effective, the
-// current head seq is returned and no snapshot is created.
+// *ConflictError and nothing is written. A change with Force skips the
+// check (it is applied in apply, so every CAS attempt honours it). If no
+// change is effective, the current head seq is returned and no snapshot is
+// created.
 //
 // Blobs are written first, then the manifest, and the index row last, so a
 // failure at any step leaves the previous head intact. Orphan blobs may
@@ -192,7 +198,7 @@ func (s *Store) Commit(ctx context.Context, repoID string, changes []Change, aut
 					if !exists {
 						continue // already gone: same outcome, no-op
 					}
-					if checkBaseVer && cur.Ver != p.BaseVer {
+					if checkBaseVer && !p.Force && cur.Ver != p.BaseVer {
 						conflicts = append(conflicts, p.Path)
 						continue
 					}
@@ -203,7 +209,7 @@ func (s *Store) Commit(ctx context.Context, repoID string, changes []Change, aut
 				if exists && cur.Ver == p.ref.Ver && cur.SHA256 == p.ref.SHA256 {
 					continue // identical content: no-op, never a conflict
 				}
-				if checkBaseVer {
+				if checkBaseVer && !p.Force {
 					want := ""
 					if exists {
 						want = cur.Ver

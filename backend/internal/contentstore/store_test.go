@@ -881,3 +881,88 @@ func TestCommit_errContentionAfterRepeatedLostRaces(t *testing.T) {
 		t.Fatalf("err = %v, want ErrContention", err)
 	}
 }
+
+func TestCommit_forceOverwritesChangedPathWithStaleBaseVer(t *testing.T) {
+	e := newEnv(t)
+	mustCommit(t, e.s, []Change{{Path: "x.css", Content: []byte("one")}})
+	// empty BaseVer over an existing path: would conflict without Force
+	if seq := mustCommit(t, e.s, []Change{{Path: "x.css", Content: []byte("two"), Force: true}}); seq != 2 {
+		t.Fatalf("seq = %d, want 2", seq)
+	}
+	// stale BaseVer
+	if seq := mustCommit(t, e.s, []Change{{Path: "x.css", Content: []byte("three"), BaseVer: "stale", Force: true}}); seq != 3 {
+		t.Fatalf("seq = %d, want 3", seq)
+	}
+	if got := readString(t, e.s, 0, "x.css"); got != "three" {
+		t.Fatalf("x.css = %q", got)
+	}
+	// forced delete with a stale BaseVer
+	if seq := mustCommit(t, e.s, []Change{{Path: "x.css", Delete: true, BaseVer: "stale", Force: true}}); seq != 4 {
+		t.Fatalf("delete seq = %d, want 4", seq)
+	}
+}
+
+func TestCommit_forceIdenticalContentIsNoop(t *testing.T) {
+	e := newEnv(t)
+	mustCommit(t, e.s, []Change{{Path: "x.css", Content: []byte("one")}})
+	writes := e.fs.writeCount()
+	if seq := mustCommit(t, e.s, []Change{{Path: "x.css", Content: []byte("one"), Force: true}}); seq != 1 {
+		t.Fatalf("seq = %d, want existing head 1", seq)
+	}
+	if _, ok := e.idx.row("r1", 2); ok {
+		t.Fatal("forced identical write created a snapshot")
+	}
+	if e.fs.writeCount() != writes {
+		t.Fatal("forced identical write wrote to the store")
+	}
+}
+
+func TestCommit_forceDoesNotExemptSiblings(t *testing.T) {
+	e := newEnv(t)
+	mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("a")}, {Path: "x.css", Content: []byte("one")}})
+	writes := e.fs.writeCount()
+	_, err := e.s.Commit(ctx, "r1", []Change{
+		{Path: "x.css", Content: []byte("two"), Force: true},
+		{Path: "a.md", Content: []byte("a2"), BaseVer: "stale"},
+	}, "u1", "msg", true)
+	var ce *ConflictError
+	if !errors.As(err, &ce) || !reflect.DeepEqual(ce.Paths, []string{"a.md"}) {
+		t.Fatalf("err = %v, want conflict on a.md only", err)
+	}
+	if e.fs.writeCount() != writes {
+		t.Fatal("conflicting commit wrote blobs or manifests")
+	}
+	if got := readString(t, e.s, 0, "x.css"); got != "one" {
+		t.Fatalf("x.css = %q, forced sibling must not be written", got)
+	}
+}
+
+// Force is re-applied on every CAS attempt: a forced change still wins after
+// losing the seq race to a writer that changed the same path.
+func TestCommit_forceHonouredOnRetry(t *testing.T) {
+	e := newEnv(t)
+	other := newOtherProcess(e.fs, e.idx)
+	mustCommit(t, e.s, []Change{{Path: "x.css", Content: []byte("one")}})
+	base := GitBlobSHA([]byte("one"))
+	var once sync.Once
+	e.idx.beforeAppend = func(row model.SnapshotRow) {
+		if row.AuthorUserID != "me" {
+			return
+		}
+		once.Do(func() {
+			if _, err := other.Commit(ctx, "r1", []Change{{Path: "x.css", Content: []byte("theirs"), BaseVer: base}}, "them", "t", true); err != nil {
+				t.Errorf("competing commit: %v", err)
+			}
+		})
+	}
+	seq, err := e.s.Commit(ctx, "r1", []Change{{Path: "x.css", Content: []byte("mine"), BaseVer: base, Force: true}}, "me", "m", true)
+	if err != nil {
+		t.Fatalf("forced commit after lost race: %v", err)
+	}
+	if seq != 3 {
+		t.Fatalf("seq = %d, want 3", seq)
+	}
+	if got := readString(t, e.s, 0, "x.css"); got != "mine" {
+		t.Fatalf("x.css = %q", got)
+	}
+}

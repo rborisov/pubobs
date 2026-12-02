@@ -869,3 +869,39 @@ func TestSync_nativeConflictLeavesNoPartialWrites(t *testing.T) {
 	ab, err := astore.Read("r1", "a.png")
 	require.True(t, err != nil || len(ab) == 0, "asset must not be written on conflict")
 }
+
+// Assets are never pulled, so the plugin cannot know their ver: in native
+// mode they are last-writer-wins even in a versioned request, while notes in
+// the same request keep the base_ver check.
+func TestSync_nativeAssetsAreLastWriterWins(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+	asset := func(content string) string {
+		return `"assets":[{"path":"_pubobs/obsidian.css","content":"` + b64(content) + `","base_ver":""}]`
+	}
+
+	rr, first := nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"N","base_ver":""}],`+asset("css1")+`}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	rr, second := nativeSync(t, deps, `{"versioned":true,`+asset("css2")+`}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, first.Seq+1, second.Seq)
+	// a bogus asset base_ver is ignored too
+	rr, third := nativeSync(t, deps, `{"versioned":true,"assets":[{"path":"_pubobs/obsidian.css","content":"`+b64("css3")+`","base_ver":"stale"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, second.Seq+1, third.Seq)
+	got, _ := nativeHeadContent(t, deps, "_pubobs/obsidian.css")
+	require.Equal(t, "css3", got)
+
+	// a stale note in the same request still conflicts, and the asset is not written
+	rr, resp := nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"N2","base_ver":"stale"}],`+asset("css4")+`}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal(t, []string{"n.md"}, resp.Paths)
+	require.Equal(t, third.Seq, nativeHead(t, deps).Seq)
+	got, _ = nativeHeadContent(t, deps, "_pubobs/obsidian.css")
+	require.Equal(t, "css3", got)
+	astore, err := deps.Resolver.AssetStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	ab, err := astore.Read("r1", "_pubobs/obsidian.css")
+	require.NoError(t, err)
+	require.Equal(t, "css3", string(ab))
+}
