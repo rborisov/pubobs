@@ -94,7 +94,7 @@ func GenerateNoteKey() (string, error) {
 
 // GetOrCreateNoteKey returns the note's current encryption key, generating
 // and persisting one if it doesn't have one yet. The write is guarded by a
-// WHERE encryption_key='' clause so two near-simultaneous callers can't each
+// WHERE encryption_key=” clause so two near-simultaneous callers can't each
 // mint a different key and disagree about which one is actually stored:
 // whichever UPDATE lands first wins, and the loser re-reads to return the
 // same key the winner persisted.
@@ -152,32 +152,48 @@ func (s *Store) SetNoteShared(ctx context.Context, noteID string, shared bool, k
 	return err
 }
 
+// UpsertSnapshot records a git-mode sync of a note: the commit SHA, and no
+// seq (a seq left by an earlier native sync is cleared, since the row now
+// describes a git commit).
 func (s *Store) UpsertSnapshot(ctx context.Context, noteID, htmlContent, metadataJSON, syncedBy, commitSHA string) error {
+	return s.upsertSnapshot(ctx, noteID, htmlContent, metadataJSON, syncedBy, commitSHA, sql.NullInt64{})
+}
+
+// UpsertSnapshotSeq records a native-mode sync of a note: the content-store
+// snapshot seq, and an empty git_commit_sha.
+func (s *Store) UpsertSnapshotSeq(ctx context.Context, noteID, htmlContent, metadataJSON, syncedBy string, seq int64) error {
+	return s.upsertSnapshot(ctx, noteID, htmlContent, metadataJSON, syncedBy, "", sql.NullInt64{Int64: seq, Valid: true})
+}
+
+func (s *Store) upsertSnapshot(ctx context.Context, noteID, htmlContent, metadataJSON, syncedBy, commitSHA string, seq sql.NullInt64) error {
 	id := uuid.NewString()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO note_snapshots (id, note_id, html_content, metadata_json, synced_by, git_commit_sha, synced_at)
-		VALUES (?,?,?,?,?,?,?)
+		INSERT INTO note_snapshots (id, note_id, html_content, metadata_json, synced_by, git_commit_sha, seq, synced_at)
+		VALUES (?,?,?,?,?,?,?,?)
 		ON CONFLICT(note_id) DO UPDATE SET
 			html_content=excluded.html_content,
 			metadata_json=excluded.metadata_json,
 			synced_by=excluded.synced_by,
 			git_commit_sha=excluded.git_commit_sha,
+			seq=excluded.seq,
 			synced_at=excluded.synced_at`,
-		id, noteID, htmlContent, metadataJSON, syncedBy, commitSHA, time.Now().UTC(),
+		id, noteID, htmlContent, metadataJSON, syncedBy, commitSHA, seq, time.Now().UTC(),
 	)
 	return err
 }
 
 func (s *Store) GetSnapshot(ctx context.Context, noteID string) (*model.NoteSnapshot, error) {
 	var snap model.NoteSnapshot
+	var seq sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, note_id, html_content, metadata_json, synced_by, git_commit_sha, synced_at
+		SELECT id, note_id, html_content, metadata_json, synced_by, git_commit_sha, seq, synced_at
 		FROM note_snapshots WHERE note_id=?`, noteID,
 	).Scan(&snap.ID, &snap.NoteID, &snap.HTMLContent, &snap.MetadataJSON,
-		&snap.SyncedBy, &snap.GitCommitSHA, &snap.SyncedAt)
+		&snap.SyncedBy, &snap.GitCommitSHA, &seq, &snap.SyncedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	snap.Seq = seq.Int64
 	return &snap, err
 }
 

@@ -72,7 +72,7 @@ func (s *Store) ListSnapshots(ctx context.Context, repoID string, limit int, bef
 	return out, rows.Err()
 }
 
-// SetContentBackend switches a repo's content backend ("git" | "s3").
+// SetContentBackend switches a repo's content backend ("git" | "native").
 func (s *Store) SetContentBackend(ctx context.Context, repoID, backend string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE repos SET content_backend=? WHERE id=?`, backend, repoID)
 	return err

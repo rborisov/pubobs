@@ -53,7 +53,7 @@ type Repo struct {
 	OwnerUserID       *string // nil = no designated owner
 	StrictCredentials bool
 
-	ContentBackend string // "git" | "s3"
+	ContentBackend string // "git" | "native"
 }
 
 // ErrSeqTaken is returned when a snapshot seq is already recorded for a repo.
@@ -101,7 +101,8 @@ type NoteSnapshot struct {
 	HTMLContent  string
 	MetadataJSON string
 	SyncedBy     string
-	GitCommitSHA string
+	GitCommitSHA string // git-mode syncs; empty for native
+	Seq          int64  // native-mode syncs: content-store snapshot seq; 0 for git
 	SyncedAt     time.Time
 }
 

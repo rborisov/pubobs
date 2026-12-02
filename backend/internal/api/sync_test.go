@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/pubobs/backend/internal/api"
+	"github.com/pubobs/backend/internal/contentstore"
 	"github.com/pubobs/backend/internal/gitcache"
 	"github.com/pubobs/backend/internal/model"
 	"github.com/stretchr/testify/require"
@@ -547,4 +548,324 @@ func TestHandleSync_skipsOversizedDataFile(t *testing.T) {
 	for _, f := range list.Files {
 		require.NotEqual(t, "data/huge.csv", f.Path, "oversized data file must not reach git")
 	}
+}
+
+// --- native mode ---------------------------------------------------------
+
+type nativeSyncResp struct {
+	CommitSHA    string            `json:"commit_sha"`
+	Seq          int64             `json:"seq"`
+	NoteKeys     map[string]string `json:"note_keys"`
+	Error        string            `json:"error"`
+	Paths        []string          `json:"paths"`
+	SkippedPaths []any             `json:"skipped_paths"`
+}
+
+func nativeSync(t *testing.T, deps *api.Deps, body string) (*httptest.ResponseRecorder, nativeSyncResp) {
+	t.Helper()
+	rr := nativeReq(t, deps, "u2", "POST", "/api/repos/r1/sync", body)
+	var resp nativeSyncResp
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp), rr.Body.String())
+	return rr, resp
+}
+
+func nativeHead(t *testing.T, deps *api.Deps) *contentstore.Manifest {
+	t.Helper()
+	cs, err := deps.Content(context.Background(), "r1")
+	require.NoError(t, err)
+	m, err := cs.Head(context.Background(), "r1")
+	require.NoError(t, err)
+	return m
+}
+
+func nativeHeadContent(t *testing.T, deps *api.Deps, path string) (string, bool) {
+	t.Helper()
+	m := nativeHead(t, deps)
+	if _, ok := m.Find(path); !ok {
+		return "", false
+	}
+	cs, err := deps.Content(context.Background(), "r1")
+	require.NoError(t, err)
+	data, _, err := cs.ReadFile(context.Background(), "r1", m.Seq, path)
+	require.NoError(t, err)
+	return string(data), true
+}
+
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func TestSync_nativeWritesSnapshotAndNote(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+
+	body := `{"versioned":true,` +
+		`"files":[{"path":"n.md","md_content":"# N\n[[other]]","encrypted_html":"` + b64("enc-html") + `","frontmatter":{"tags":["x"]},"base_ver":""}],` +
+		`"assets":[{"path":"img.png","content":"` + b64("pngbytes") + `","base_ver":""}],` +
+		`"data_files":[{"path":"t.csv","content":"a,b\n","base_ver":""}]}`
+	rr, resp := nativeSync(t, deps, body)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, int64(1), resp.Seq)
+	require.Equal(t, "1", resp.CommitSHA)
+	require.NotEmpty(t, resp.NoteKeys["n.md"])
+	require.NotContains(t, resp.NoteKeys, "t.csv")
+
+	// content store head holds all three, byte-exact
+	got, ok := nativeHeadContent(t, deps, "n.md")
+	require.True(t, ok)
+	require.Equal(t, "# N\n[[other]]", got)
+	got, ok = nativeHeadContent(t, deps, "img.png")
+	require.True(t, ok)
+	require.Equal(t, "pngbytes", got)
+	got, ok = nativeHeadContent(t, deps, "t.csv")
+	require.True(t, ok)
+	require.Equal(t, "a,b\n", got)
+
+	// note row + snapshot with seq, no git sha
+	note, err := deps.Store.GetNote(ctx, "r1", "n.md")
+	require.NoError(t, err)
+	require.NotNil(t, note)
+	snap, err := deps.Store.GetSnapshot(ctx, note.ID)
+	require.NoError(t, err)
+	require.NotNil(t, snap)
+	require.Equal(t, int64(1), snap.Seq)
+	require.Empty(t, snap.GitCommitSHA)
+	require.Contains(t, snap.MetadataJSON, "other")
+
+	// data files never become notes
+	dn, err := deps.Store.GetNote(ctx, "r1", "t.csv")
+	require.NoError(t, err)
+	require.Nil(t, dn)
+
+	// render blob and asset store (public reader serves assets from it)
+	rstore, err := deps.Resolver.RenderStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	rb, err := rstore.Read("r1", "n.md")
+	require.NoError(t, err)
+	require.Equal(t, "enc-html", string(rb))
+	astore, err := deps.Resolver.AssetStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	ab, err := astore.Read("r1", "img.png")
+	require.NoError(t, err)
+	require.Equal(t, "pngbytes", string(ab))
+}
+
+func TestSync_nativeStaleBaseVer409(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+
+	rr, first := nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"v1 [[a]]","encrypted_html":"`+b64("r1")+`","base_ver":""}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	note, err := deps.Store.GetNote(ctx, "r1", "n.md")
+	require.NoError(t, err)
+	before, err := deps.Store.GetSnapshot(ctx, note.ID)
+	require.NoError(t, err)
+
+	stale := `{"versioned":true,` +
+		`"files":[{"path":"n.md","md_content":"v2 [[b]]","encrypted_html":"` + b64("r2") + `","base_ver":"0000000000000000000000000000000000000000"},` +
+		`{"path":"fresh.md","md_content":"new","encrypted_html":"` + b64("rf") + `","base_ver":""}],` +
+		`"assets":[{"path":"img.png","content":"` + b64("png") + `","base_ver":""}]}`
+	rr, resp := nativeSync(t, deps, stale)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal(t, "conflict", resp.Error)
+	require.Equal(t, []string{"n.md"}, resp.Paths)
+
+	// head unchanged
+	require.Equal(t, first.Seq, nativeHead(t, deps).Seq)
+	got, _ := nativeHeadContent(t, deps, "n.md")
+	require.Equal(t, "v1 [[a]]", got)
+
+	// note row / snapshot / render / asset untouched
+	after, err := deps.Store.GetSnapshot(ctx, note.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.MetadataJSON, after.MetadataJSON)
+	require.Equal(t, before.Seq, after.Seq)
+	fresh, err := deps.Store.GetNote(ctx, "r1", "fresh.md")
+	require.NoError(t, err)
+	require.Nil(t, fresh)
+	rstore, err := deps.Resolver.RenderStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	rb, err := rstore.Read("r1", "n.md")
+	require.NoError(t, err)
+	require.Equal(t, "r1", string(rb))
+	rb, err = rstore.Read("r1", "fresh.md") // missing → nil, nil
+	require.NoError(t, err)
+	require.Empty(t, rb)
+	astore, err := deps.Resolver.AssetStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	ab, err := astore.Read("r1", "img.png")
+	require.True(t, err != nil || len(ab) == 0, "asset must not be written on conflict")
+}
+
+// Old plugins send neither "versioned" nor base_ver; for one release they are
+// accepted without the per-file check (spec §5.2).
+func TestSync_legacyClientWithoutBaseVerAccepted(t *testing.T) {
+	deps := newNativeDeps(t)
+	rr, first := nativeSync(t, deps, `{"files":[{"path":"n.md","md_content":"v1"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	rr, second := nativeSync(t, deps, `{"files":[{"path":"n.md","md_content":"v2"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, first.Seq+1, second.Seq)
+	got, _ := nativeHeadContent(t, deps, "n.md")
+	require.Equal(t, "v2", got)
+}
+
+func TestSync_nativeSkipsDiskGate(t *testing.T) {
+	deps := newNativeDeps(t)
+	require.Nil(t, deps.Cache)
+	require.NoError(t, deps.Store.UpsertHealth(context.Background(), 1.0, 100, "crit", nil))
+	rr, resp := nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"x","base_ver":""}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, int64(1), resp.Seq)
+}
+
+func TestSync_returns503WhileMigrating(t *testing.T) {
+	// native repo
+	deps := newNativeDeps(t)
+	require.True(t, api.MigratingRepos.Lock("r1"))
+	rr, resp := nativeSync(t, deps, `{"files":[{"path":"n.md","md_content":"x"}]}`)
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	require.Equal(t, "repo is migrating", resp.Error)
+	require.Equal(t, int64(0), nativeHead(t, deps).Seq)
+	api.MigratingRepos.Unlock("r1")
+	rr, _ = nativeSync(t, deps, `{"files":[{"path":"n.md","md_content":"x"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	// git repo (the import locks a repo that is still on git)
+	gdeps := newTestDepsWithCache(t)
+	ctx := context.Background()
+	gdeps.Store.UpsertUser(ctx, "u1", "alice@x.com", "Alice")
+	gdeps.Store.CreateRepo(ctx, "g1", "G", "https://x.invalid/r.git", "", "main")
+	gdeps.Store.GrantAccess(ctx, "a1", "g1", "user", "u1", "editor")
+	require.True(t, api.MigratingRepos.Lock("g1"))
+	defer api.MigratingRepos.Unlock("g1")
+	req := httptest.NewRequest("POST", "/api/repos/g1/sync", strings.NewReader(`{"files":[]}`))
+	req.Header.Set("Authorization", bearerHeader(t, gdeps, "u1", "alice@x.com", false))
+	grr := httptest.NewRecorder()
+	api.BuildRouter(gdeps).ServeHTTP(grr, req)
+	require.Equal(t, http.StatusServiceUnavailable, grr.Code, grr.Body.String())
+	require.Contains(t, grr.Body.String(), "repo is migrating")
+}
+
+// With versioned=true an empty base_ver means "new file": accepted when the
+// path is absent, a conflict once someone else has created it.
+func TestSync_nativeNewFileWithEmptyBaseVerWhenVersioned(t *testing.T) {
+	deps := newNativeDeps(t)
+	rr, _ := nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"mine","base_ver":""}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	rr, resp := nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"theirs","base_ver":""}]}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal(t, []string{"n.md"}, resp.Paths)
+	got, _ := nativeHeadContent(t, deps, "n.md")
+	require.Equal(t, "mine", got)
+
+	// versioned with the right base_ver succeeds
+	ver := contentstore.GitBlobSHA([]byte("mine"))
+	rr, _ = nativeSync(t, deps, `{"versioned":true,"files":[{"path":"n.md","md_content":"theirs","base_ver":"`+ver+`"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	got, _ = nativeHeadContent(t, deps, "n.md")
+	require.Equal(t, "theirs", got)
+}
+
+func TestSync_deletedPathsBothForms(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+	rr, _ := nativeSync(t, deps, `{"files":[{"path":"a.md","md_content":"A"},{"path":"b.md","md_content":"B"},{"path":"c.md","md_content":"C"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	// legacy string form
+	rr, _ = nativeSync(t, deps, `{"deleted_paths":["a.md"]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	_, ok := nativeHeadContent(t, deps, "a.md")
+	require.False(t, ok)
+	n, err := deps.Store.GetNote(ctx, "r1", "a.md")
+	require.NoError(t, err)
+	require.Nil(t, n)
+
+	// object form, stale base_ver: conflict, nothing deleted
+	rr, resp := nativeSync(t, deps, `{"versioned":true,"deleted_paths":[{"path":"b.md","base_ver":"0000000000000000000000000000000000000000"}]}`)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal(t, []string{"b.md"}, resp.Paths)
+	_, ok = nativeHeadContent(t, deps, "b.md")
+	require.True(t, ok)
+	n, err = deps.Store.GetNote(ctx, "r1", "b.md")
+	require.NoError(t, err)
+	require.NotNil(t, n)
+
+	// object form, current base_ver; mixed with a legacy string entry
+	ver := contentstore.GitBlobSHA([]byte("B"))
+	rr, _ = nativeSync(t, deps, `{"versioned":true,"deleted_paths":[{"path":"b.md","base_ver":"`+ver+`"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	_, ok = nativeHeadContent(t, deps, "b.md")
+	require.False(t, ok)
+	rr, _ = nativeSync(t, deps, `{"deleted_paths":["c.md",{"path":"zzz.md"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	_, ok = nativeHeadContent(t, deps, "c.md")
+	require.False(t, ok)
+
+	// object form is validated like the legacy one
+	rr, _ = nativeSync(t, deps, `{"deleted_paths":[{"path":"../x.md"}]}`)
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+	rr = nativeReq(t, deps, "u2", "POST", "/api/repos/r1/sync", `{"deleted_paths":[42]}`)
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+}
+
+func TestSync_nativeNoopCreatesNoNewSeq(t *testing.T) {
+	deps := newNativeDeps(t)
+	body := `{"versioned":true,"files":[{"path":"n.md","md_content":"same","base_ver":""}],"data_files":[{"path":"t.csv","content":"a"}]}`
+	rr, first := nativeSync(t, deps, body)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	// identical content with an empty base_ver is a no-op, not a conflict
+	rr, second := nativeSync(t, deps, body)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, first.Seq, second.Seq)
+	require.Equal(t, first.CommitSHA, second.CommitSHA)
+	require.Equal(t, first.Seq, nativeHead(t, deps).Seq)
+}
+
+// A request that conflicts on one path must leave no trace of any of its
+// other items: not in the content store, not in note rows, renders or assets,
+// and its deletions must not run.
+func TestSync_nativeConflictLeavesNoPartialWrites(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+	rr, first := nativeSync(t, deps, `{"files":[{"path":"keep.md","md_content":"K","encrypted_html":"`+b64("rk")+`"},{"path":"hot.md","md_content":"H1"}]}`)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	keepVer := contentstore.GitBlobSHA([]byte("K"))
+	body := `{"versioned":true,` +
+		`"files":[{"path":"hot.md","md_content":"H2","base_ver":"stale"},` +
+		`{"path":"new.md","md_content":"N","encrypted_html":"` + b64("rn") + `","base_ver":""}],` +
+		`"assets":[{"path":"a.png","content":"` + b64("png") + `","base_ver":""}],` +
+		`"data_files":[{"path":"d.csv","content":"x","base_ver":""}],` +
+		`"deleted_paths":[{"path":"keep.md","base_ver":"` + keepVer + `"}]}`
+	rr, resp := nativeSync(t, deps, body)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.Equal(t, []string{"hot.md"}, resp.Paths)
+
+	m := nativeHead(t, deps)
+	require.Equal(t, first.Seq, m.Seq)
+	for _, p := range []string{"new.md", "a.png", "d.csv"} {
+		_, ok := m.Find(p)
+		require.False(t, ok, p)
+	}
+	_, ok := m.Find("keep.md")
+	require.True(t, ok)
+
+	n, err := deps.Store.GetNote(ctx, "r1", "keep.md")
+	require.NoError(t, err)
+	require.NotNil(t, n, "deletion must not run on conflict")
+	n, err = deps.Store.GetNote(ctx, "r1", "new.md")
+	require.NoError(t, err)
+	require.Nil(t, n)
+	rstore, err := deps.Resolver.RenderStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	rb, err := rstore.Read("r1", "keep.md")
+	require.NoError(t, err)
+	require.Equal(t, "rk", string(rb))
+	rb, err = rstore.Read("r1", "new.md") // missing → nil, nil
+	require.NoError(t, err)
+	require.Empty(t, rb)
+	astore, err := deps.Resolver.AssetStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	ab, err := astore.Read("r1", "a.png")
+	require.True(t, err != nil || len(ab) == 0, "asset must not be written on conflict")
 }

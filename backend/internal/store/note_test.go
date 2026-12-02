@@ -45,6 +45,21 @@ func TestNoteSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "<h1>Intro</h1>", snap.HTMLContent)
 	require.Equal(t, "abc1234", snap.GitCommitSHA)
+	require.Zero(t, snap.Seq)
+
+	// native sync: seq set, git sha cleared
+	require.NoError(t, s.UpsertSnapshotSeq(ctx, n.ID, "", "{}", "u1", 7))
+	snap, err = s.GetSnapshot(ctx, n.ID)
+	require.NoError(t, err)
+	require.Equal(t, int64(7), snap.Seq)
+	require.Empty(t, snap.GitCommitSHA)
+
+	// a later git sync (e.g. after a rollback to git) clears the seq
+	require.NoError(t, s.UpsertSnapshot(ctx, n.ID, "", "{}", "u1", "def5678"))
+	snap, err = s.GetSnapshot(ctx, n.ID)
+	require.NoError(t, err)
+	require.Zero(t, snap.Seq)
+	require.Equal(t, "def5678", snap.GitCommitSHA)
 }
 
 func TestGetOrCreateNoteKey(t *testing.T) {

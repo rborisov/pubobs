@@ -7,18 +7,25 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pubobs/backend/internal/auth"
+	"github.com/pubobs/backend/internal/contentstore"
 	"github.com/pubobs/backend/internal/gitcache"
 	"github.com/pubobs/backend/internal/model"
 )
 
+// BaseVer on every item is the ver the client last pulled or pushed for that
+// path ("" = new). It is only checked for native repos, and only when the
+// request says "versioned": true (see handleSync); git repos ignore it.
+
 type syncAssetPayload struct {
 	Path    string `json:"path"`
 	Content string `json:"content"` // base64-encoded binary
+	BaseVer string `json:"base_ver"`
 }
 
 type syncFilePayload struct {
@@ -26,6 +33,7 @@ type syncFilePayload struct {
 	MDContent     string         `json:"md_content"`
 	EncryptedHTML string         `json:"encrypted_html"`
 	Frontmatter   map[string]any `json:"frontmatter"`
+	BaseVer       string         `json:"base_ver"`
 }
 
 // syncDataFilePayload is a non-note text file (CSV/JSON/YAML/base) synced
@@ -34,6 +42,32 @@ type syncFilePayload struct {
 type syncDataFilePayload struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	BaseVer string `json:"base_ver"`
+}
+
+// syncDeletedPath is one deleted_paths entry. It accepts both the legacy
+// bare-string form ("a.md", no base_ver) and the object form
+// {"path":"a.md","base_ver":"..."}; the two may be mixed in one list.
+type syncDeletedPath struct {
+	Path    string
+	BaseVer string
+}
+
+func (d *syncDeletedPath) UnmarshalJSON(b []byte) error {
+	var p string
+	if err := json.Unmarshal(b, &p); err == nil {
+		*d = syncDeletedPath{Path: p}
+		return nil
+	}
+	var obj struct {
+		Path    string `json:"path"`
+		BaseVer string `json:"base_ver"`
+	}
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return fmt.Errorf("deleted_paths entry must be a string or {path, base_ver}: %w", err)
+	}
+	*d = syncDeletedPath{Path: obj.Path, BaseVer: obj.BaseVer}
+	return nil
 }
 
 func handleSync(deps *Deps) http.HandlerFunc {
@@ -56,6 +90,15 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			return
 		}
 
+		// An import from git into the native store is running for this repo
+		// (spec §5.4): refuse writes in both modes until it finishes.
+		if migratingRepos.IsLocked(repoID) {
+			writeError(w, http.StatusServiceUnavailable, "repo is migrating")
+			return
+		}
+
+		native := repo.ContentBackend == contentBackendNative
+
 		// Check disk space live rather than trusting the periodically-cached
 		// health row (refreshed at most once per PUBOBS_CACHE_CHECK_INTERVAL,
 		// default 1h): a stale "crit" reading would otherwise keep rejecting
@@ -63,8 +106,9 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		// space. A single statfs call is cheap enough to do on every sync, so
 		// there's no need to trade correctness for cost here. The cached
 		// value is still fine for the admin dashboard's informational health
-		// display, which isn't gating any action.
-		if deps.Cache != nil {
+		// display, which isn't gating any action. Native repos never touch
+		// the git cache's disk, so the gate does not apply to them.
+		if !native && deps.Cache != nil {
 			if status, _, _, err := deps.Cache.DiskStatus(deps.Config.DiskWarnPct, deps.Config.DiskCritPct); err == nil && status == "crit" {
 				writeError(w, http.StatusInsufficientStorage, "disk critically low — sync rejected")
 				return
@@ -75,7 +119,14 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			Files        []syncFilePayload     `json:"files"`
 			Assets       []syncAssetPayload    `json:"assets"`
 			DataFiles    []syncDataFilePayload `json:"data_files"`
-			DeletedPaths []string              `json:"deleted_paths"`
+			DeletedPaths []syncDeletedPath     `json:"deleted_paths"`
+			// Versioned is sent by plugins that track base_ver. It, and only
+			// it, turns on the native per-file conflict check: an empty
+			// base_ver is a legitimate "new file" in a versioned request, so
+			// the presence of base_ver values cannot tell old clients from
+			// new ones. Old plugins send neither and are accepted unchecked
+			// for one release (spec §5.2).
+			Versioned bool `json:"versioned"`
 		}
 		if err := readJSON(r, &payload); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -98,11 +149,13 @@ func handleSync(deps *Deps) http.HandlerFunc {
 				return
 			}
 		}
-		for _, p := range payload.DeletedPaths {
-			if !validRepoPath(p) {
-				writeError(w, http.StatusBadRequest, "invalid path: "+p)
+		deletedPaths := make([]string, 0, len(payload.DeletedPaths))
+		for _, d := range payload.DeletedPaths {
+			if !validRepoPath(d.Path) {
+				writeError(w, http.StatusBadRequest, "invalid path: "+d.Path)
 				return
 			}
+			deletedPaths = append(deletedPaths, d.Path)
 		}
 		for _, d := range payload.DataFiles {
 			if !validRepoPath(d.Path) {
@@ -123,17 +176,11 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			}
 		}
 
-		credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "cred decrypt failed")
-			return
-		}
-
-		// Data files join the same commit as the notes. At the git layer the
-		// two are the same operation (write text to a path), so they share
-		// cacheFiles; the distinction lives in the note-pipeline loop below,
-		// which iterates payload.Files only — that is what keeps a .csv from
-		// becoming a note.
+		// Data files join the same commit as the notes. At the storage layer
+		// the two are the same operation (write text to a path), so they
+		// share cacheFiles; the distinction lives in the note-pipeline loop
+		// below, which iterates payload.Files only — that is what keeps a
+		// .csv from becoming a note.
 		cacheFiles := make([]gitcache.SyncFile, 0, len(payload.Files)+len(payload.DataFiles))
 		for _, f := range payload.Files {
 			cacheFiles = append(cacheFiles, gitcache.SyncFile{
@@ -146,6 +193,7 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		// synced. Initialized non-nil so it serializes as [] rather than
 		// null when nothing is skipped.
 		skippedPaths := []gitcache.SkippedDataFile{}
+		keptDataFiles := make([]syncDataFilePayload, 0, len(payload.DataFiles))
 		for _, d := range payload.DataFiles {
 			// Re-enforced server-side: the client's own cap is a setting, not
 			// a guarantee.
@@ -158,6 +206,7 @@ func handleSync(deps *Deps) http.HandlerFunc {
 				})
 				continue
 			}
+			keptDataFiles = append(keptDataFiles, d)
 			cacheFiles = append(cacheFiles, gitcache.SyncFile{
 				Path:      d.Path,
 				MDContent: d.Content,
@@ -165,12 +214,14 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		}
 
 		cacheAssets := make([]gitcache.SyncAsset, 0, len(payload.Assets))
+		assetBaseVers := make([]string, 0, len(payload.Assets))
 		for _, a := range payload.Assets {
 			data, err := base64.StdEncoding.DecodeString(a.Content)
 			if err != nil {
 				continue // skip malformed assets
 			}
 			cacheAssets = append(cacheAssets, gitcache.SyncAsset{Path: a.Path, Content: data})
+			assetBaseVers = append(assetBaseVers, a.BaseVer)
 		}
 
 		user, err := deps.Store.GetUserByID(r.Context(), claims.UserID)
@@ -180,50 +231,103 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		}
 		commitMsg := fmt.Sprintf("pubobs: sync %s by %s", time.Now().UTC().Format(time.RFC3339), user.Email)
 
-		// Owner service credential (clone/reads + fallback push).
-		ownerCred := credJSON
-
-		// Push credential = the syncing user's own (user, repo) credential.
-		pushCred := ""
-		encUserCred, ok, uerr := deps.Store.GetUserCredentialSecret(r.Context(), repoID, claims.UserID)
-		if uerr != nil {
-			writeError(w, http.StatusInternalServerError, "credential lookup failed")
-			return
-		}
-		if ok {
-			if pushCred, err = auth.DecryptCreds(deps.Config.SecretKey, encUserCred); err != nil {
-				writeError(w, http.StatusInternalServerError, "credential decrypt failed")
+		// sha identifies the write in the response: the git commit SHA, or
+		// the native snapshot seq in string form.
+		var sha string
+		var seq int64
+		if native {
+			// The content-store commit runs before any note, render or asset
+			// write, so a conflict (409) leaves no side effects behind.
+			changes := make([]contentstore.Change, 0, len(payload.Files)+len(keptDataFiles)+len(cacheAssets)+len(payload.DeletedPaths))
+			for _, f := range payload.Files {
+				changes = append(changes, contentstore.Change{Path: f.Path, Content: []byte(f.MDContent), BaseVer: f.BaseVer})
+			}
+			for _, d := range keptDataFiles {
+				changes = append(changes, contentstore.Change{Path: d.Path, Content: []byte(d.Content), BaseVer: d.BaseVer})
+			}
+			for i, a := range cacheAssets {
+				changes = append(changes, contentstore.Change{Path: a.Path, Content: a.Content, BaseVer: assetBaseVers[i]})
+			}
+			for _, d := range payload.DeletedPaths {
+				changes = append(changes, contentstore.Change{Path: d.Path, BaseVer: d.BaseVer, Delete: true})
+			}
+			// One snapshot holds one entry per path, so a path named twice
+			// (e.g. both written and deleted) has no single meaning. Git mode
+			// let the last write win silently; here the request is refused.
+			seen := make(map[string]bool, len(changes))
+			for _, c := range changes {
+				if seen[c.Path] {
+					writeError(w, http.StatusBadRequest, "path appears more than once in sync: "+c.Path)
+					return
+				}
+				seen[c.Path] = true
+			}
+			authorName := user.Name
+			if authorName == "" {
+				authorName = user.Email
+			}
+			cs, ok := contentFor(deps, w, r, repoID)
+			if !ok {
 				return
 			}
-		} else if repo.StrictCredentials {
-			writeError(w, http.StatusForbidden, "configure your git credential for this repo before publishing")
-			return
-		}
-		// Legacy mode (not strict) with no user cred: pushCred stays "" → Cache.Sync
-		// falls back to the owner cred.
-
-		authorName := user.Name
-		authorEmail := user.Email
-		// Prefer the syncing user's stored (repo, user) git credential identity
-		// (git_name/git_email, set via PUT .../git-credential) over their plain
-		// account name/email when present — lets a user commit under a distinct
-		// git identity (e.g. matching their GitHub account) without changing
-		// their pubobs account name/email. Falls back to the account identity
-		// per-field: a credential with only one of git_name/git_email set keeps
-		// the account value for the other.
-		if gn, ge, ok, _ := deps.Store.GetUserCredentialGitIdentity(r.Context(), repoID, claims.UserID); ok {
-			if gn != "" {
-				authorName = gn
+			seq, err = cs.Commit(r.Context(), repoID, changes, claims.UserID, commitMsg, payload.Versioned, contentstore.WithAuthorName(authorName))
+			if err != nil {
+				writeNativeSyncError(w, repoID, err)
+				return
 			}
-			if ge != "" {
-				authorEmail = ge
+			sha = strconv.FormatInt(seq, 10)
+		} else {
+			credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "cred decrypt failed")
+				return
 			}
-		}
 
-		sha, err := deps.Cache.Sync(r.Context(), repo, ownerCred, pushCred, cacheFiles, cacheAssets, payload.DeletedPaths, commitMsg, authorName, authorEmail)
-		if err != nil {
-			writeSyncError(w, repo.DefaultBranch, err)
-			return
+			// Owner service credential (clone/reads + fallback push).
+			ownerCred := credJSON
+
+			// Push credential = the syncing user's own (user, repo) credential.
+			pushCred := ""
+			encUserCred, ok, uerr := deps.Store.GetUserCredentialSecret(r.Context(), repoID, claims.UserID)
+			if uerr != nil {
+				writeError(w, http.StatusInternalServerError, "credential lookup failed")
+				return
+			}
+			if ok {
+				if pushCred, err = auth.DecryptCreds(deps.Config.SecretKey, encUserCred); err != nil {
+					writeError(w, http.StatusInternalServerError, "credential decrypt failed")
+					return
+				}
+			} else if repo.StrictCredentials {
+				writeError(w, http.StatusForbidden, "configure your git credential for this repo before publishing")
+				return
+			}
+			// Legacy mode (not strict) with no user cred: pushCred stays "" → Cache.Sync
+			// falls back to the owner cred.
+
+			authorName := user.Name
+			authorEmail := user.Email
+			// Prefer the syncing user's stored (repo, user) git credential identity
+			// (git_name/git_email, set via PUT .../git-credential) over their plain
+			// account name/email when present — lets a user commit under a distinct
+			// git identity (e.g. matching their GitHub account) without changing
+			// their pubobs account name/email. Falls back to the account identity
+			// per-field: a credential with only one of git_name/git_email set keeps
+			// the account value for the other.
+			if gn, ge, ok, _ := deps.Store.GetUserCredentialGitIdentity(r.Context(), repoID, claims.UserID); ok {
+				if gn != "" {
+					authorName = gn
+				}
+				if ge != "" {
+					authorEmail = ge
+				}
+			}
+
+			sha, err = deps.Cache.Sync(r.Context(), repo, ownerCred, pushCred, cacheFiles, cacheAssets, deletedPaths, commitMsg, authorName, authorEmail)
+			if err != nil {
+				writeSyncError(w, repo.DefaultBranch, err)
+				return
+			}
 		}
 
 		// noteKeys carries each synced note's backend-authoritative encryption
@@ -249,7 +353,11 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			}
 			meta := extractMetadata(f.MDContent, f.Frontmatter)
 			metaJSON, _ := json.Marshal(meta)
-			deps.Store.UpsertSnapshot(r.Context(), note.ID, "", string(metaJSON), claims.UserID, sha)
+			if native {
+				deps.Store.UpsertSnapshotSeq(r.Context(), note.ID, "", string(metaJSON), claims.UserID, seq)
+			} else {
+				deps.Store.UpsertSnapshot(r.Context(), note.ID, "", string(metaJSON), claims.UserID, sha)
+			}
 			deps.Store.UpsertNoteLinks(r.Context(), note.ID, meta.Links)
 			if encBytes, err := base64.StdEncoding.DecodeString(f.EncryptedHTML); err == nil && len(encBytes) > 0 {
 				if rstore, rerr := deps.Resolver.RenderStoreFor(r.Context(), repoID); rerr == nil {
@@ -277,7 +385,7 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			}
 		}
 
-		for _, p := range payload.DeletedPaths {
+		for _, p := range deletedPaths {
 			deps.Store.DeleteNote(r.Context(), repoID, p)
 			if rstore, rerr := deps.Resolver.RenderStoreFor(r.Context(), repoID); rerr == nil {
 				if derr := rstore.Delete(repoID, p); derr != nil {
@@ -289,11 +397,34 @@ func handleSync(deps *Deps) http.HandlerFunc {
 		}
 		deps.Store.TouchLastUsedAt(r.Context(), repoID)
 
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"commit_sha":    sha,
 			"note_keys":     noteKeys,
 			"skipped_paths": skippedPaths,
-		})
+		}
+		if native {
+			resp["seq"] = seq
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+// writeNativeSyncError maps a failed content-store commit. A conflict lists
+// the paths whose base_ver no longer matches the head so the plugin can pull
+// them; contention is transient. Anything else is a storage-backend failure,
+// reported like a failed git push (502) without the raw error, which may
+// name bucket or endpoint details.
+func writeNativeSyncError(w http.ResponseWriter, repoID string, err error) {
+	var conflict *contentstore.ConflictError
+	switch {
+	case errors.As(err, &conflict):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "conflict", "paths": conflict.Paths})
+	case errors.Is(err, contentstore.ErrContention):
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "too much contention, sync again")
+	default:
+		fmt.Printf("native sync %s: %v\n", repoID, err)
+		writeError(w, http.StatusBadGateway, "sync failed: content store error")
 	}
 }
 
