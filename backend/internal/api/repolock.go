@@ -118,7 +118,7 @@ var migratingRepos repoLockSet
 // registers in flight and before it re-reads the repo row.
 var afterRepoWriteBegin func(repoID string)
 
-// beginRepoWrite registers a repo write (sync, comment) as in flight for the
+// beginRepoWrite registers a repo write (sync, comment, admin repo change) as in flight for the
 // rest of the handler and returns the repo row re-read after registering, so
 // the caller routes by the backend the repo has now: a row loaded earlier may
 // predate an import's flip to native, and a write routed by it would go to
@@ -134,9 +134,31 @@ func beginRepoWrite(w http.ResponseWriter, r *http.Request, deps *Deps, repoID s
 		afterRepoWriteBegin(repoID)
 	}
 	repo, err := deps.Store.GetRepo(r.Context(), repoID)
-	if err != nil || repo == nil {
+	if err != nil {
+		end()
+		writeError(w, http.StatusInternalServerError, "repo lookup failed")
+		return nil, nil, false
+	}
+	if repo == nil {
 		end()
 		writeError(w, http.StatusNotFound, "repo not found")
+		return nil, nil, false
+	}
+	return repo, end, true
+}
+
+// beginGitRepoWrite is beginRepoWrite for handlers that write git-only state
+// (credentials, strict mode, the legacy git import): it also refuses a repo
+// that is native by the re-read row (400), so a request that waited out a
+// migration cannot write git state onto the now-native repo.
+func beginGitRepoWrite(w http.ResponseWriter, r *http.Request, deps *Deps, repoID string) (repo *model.Repo, end func(), ok bool) {
+	repo, end, ok = beginRepoWrite(w, r, deps, repoID)
+	if !ok {
+		return nil, nil, false
+	}
+	if repo.ContentBackend == contentBackendNative {
+		end()
+		writeError(w, http.StatusBadRequest, "git credentials do not apply to native repos")
 		return nil, nil, false
 	}
 	return repo, end, true

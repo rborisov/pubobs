@@ -1,10 +1,14 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pubobs/backend/internal/db"
+	"github.com/pubobs/backend/internal/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -154,4 +158,28 @@ func TestRepoLockSet_concurrentBeginAcquire(t *testing.T) {
 	close(stop)
 	wg.Wait()
 	require.False(t, inflightDuringMigration, "a sync ran while the repo was held for migration")
+}
+
+// A failed re-read is a server error (500), a missing repo is 404; either
+// way the in-flight registration is released.
+func TestBeginRepoWrite_lookupFailures(t *testing.T) {
+	d, err := db.Open(":memory:")
+	require.NoError(t, err)
+	deps := &Deps{Store: store.New(d)}
+	req := httptest.NewRequest("POST", "/", nil)
+
+	rr := httptest.NewRecorder()
+	_, _, ok := beginRepoWrite(rr, req, deps, "brw-missing")
+	require.False(t, ok)
+	require.Equal(t, http.StatusNotFound, rr.Code, rr.Body.String())
+	require.True(t, migratingRepos.Acquire("brw-missing", 0), "registration released on 404")
+	migratingRepos.Release("brw-missing")
+
+	require.NoError(t, d.Close())
+	rr = httptest.NewRecorder()
+	_, _, ok = beginRepoWrite(rr, req, deps, "brw-err")
+	require.False(t, ok)
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.True(t, migratingRepos.Acquire("brw-err", 0), "registration released on 500")
+	migratingRepos.Release("brw-err")
 }

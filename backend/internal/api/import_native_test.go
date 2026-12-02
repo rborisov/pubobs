@@ -410,7 +410,7 @@ func TestImport_tempCloneRemovedOnAllPaths(t *testing.T) {
 	require.Error(t, err)
 	requireEmpty("after unsupported entry")
 
-	// head moved twice
+	// remote head moved on both attempts (fails after the commits, before the flip)
 	bare = newImportBare(t)
 	pushToBare(t, bare, func(w string) { writeFiles(t, w, map[string]string{"a.md": "a"}) })
 	deps = newImportDeps(t, bare)
@@ -422,7 +422,7 @@ func TestImport_tempCloneRemovedOnAllPaths(t *testing.T) {
 	_, err = api.ImportToNative(context.Background(), deps, "g1", api.ImportOpts{})
 	restore()
 	require.Error(t, err)
-	requireEmpty("after verification failure")
+	requireEmpty("after remote-head-moved failure")
 }
 
 func TestImport_historyNotImplemented(t *testing.T) {

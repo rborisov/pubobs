@@ -46,9 +46,13 @@ func handleSetGitCredential(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "editor role required")
 			return
 		}
-		if rejectNativeRepo(w, r, deps, repoID) {
+		// Writes git state: in flight against an import, routed by the
+		// row re-read after Begin.
+		_, end, ok := beginGitRepoWrite(w, r, deps, repoID)
+		if !ok {
 			return
 		}
+		defer end()
 		var body struct {
 			Username string `json:"username"`
 			Token    string `json:"token"`
@@ -81,14 +85,13 @@ func handleVerifyGitCredential(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "editor role required")
 			return
 		}
-		if rejectNativeRepo(w, r, deps, repoID) {
+		// Writes the verification status: in flight against an import,
+		// routed by the row re-read after Begin.
+		repo, end, ok := beginGitRepoWrite(w, r, deps, repoID)
+		if !ok {
 			return
 		}
-		repo, err := deps.Store.GetRepo(r.Context(), repoID)
-		if err != nil || repo == nil {
-			writeError(w, http.StatusNotFound, "repo not found")
-			return
-		}
+		defer end()
 		enc, ok, err := deps.Store.GetUserCredentialSecret(r.Context(), repoID, claims.UserID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "lookup failed")
@@ -168,9 +171,13 @@ func handleDeleteGitCredential(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "editor role required")
 			return
 		}
-		if rejectNativeRepo(w, r, deps, repoID) {
+		// Writes git state: in flight against an import, routed by the
+		// row re-read after Begin.
+		_, end, ok := beginGitRepoWrite(w, r, deps, repoID)
+		if !ok {
 			return
 		}
+		defer end()
 		if err := deps.Store.DeleteUserCredential(r.Context(), repoID, claims.UserID); err != nil {
 			writeError(w, http.StatusInternalServerError, "delete failed")
 			return

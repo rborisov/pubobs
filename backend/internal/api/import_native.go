@@ -238,6 +238,9 @@ func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentst
 	if branch, err = g.CurrentBranch(dir); err != nil {
 		return "", "", 0, importGitError("read cloned branch", err)
 	}
+	if branch != repo.DefaultBranch {
+		log.Printf("[pubobs] import %s: cloned branch %q, not the configured default branch %q (Clone fell back to the remote's default)", repo.ID, branch, repo.DefaultBranch)
+	}
 	entries, err := g.LsTree(dir, headSHA)
 	if err != nil {
 		return "", "", 0, importGitError("list files", err)
@@ -338,7 +341,8 @@ func importGitError(op string, err error) error {
 
 // handleAdminMigrateNative runs the one-time git → native import for a repo
 // (repo admin or instance admin). It runs synchronously; a client that
-// disconnects does not abort it.
+// disconnects does not abort it. Executable files (mode 100755) are imported
+// as plain files: native storage keeps no file mode.
 func handleAdminMigrateNative(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.ClaimsFromContext(r.Context())

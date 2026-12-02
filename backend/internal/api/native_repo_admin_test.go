@@ -264,19 +264,40 @@ func TestAdminDeleteRepo_missingRepoIs404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rr.Code, rr.Body.String())
 }
 
-func TestAdminDeleteRepo_gitUnchanged(t *testing.T) {
+// A git repo's delete also clears the native content store: it can hold
+// leftovers of a failed or crashed import (controller ruling, Task 9a). A
+// content-store failure keeps every row so the delete can be retried.
+func TestAdminDeleteRepo_gitAlsoClearsContentStore(t *testing.T) {
 	deps := newTestDeps(t)
 	require.Nil(t, deps.Cache)
 	ctx := context.Background()
 	deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
-	deps.Content = func(context.Context, string) (*contentstore.Store, error) {
-		t.Fatal("git delete must not touch the content store")
-		return nil, nil
+	calls := 0
+	fail := true
+	resolver := newTestResolver(t, deps)
+	deps.Content = func(ctx context.Context, repoID string) (*contentstore.Store, error) {
+		calls++
+		if fail {
+			return nil, errors.New("content store down")
+		}
+		blobs, err := resolver.ContentStoreFor(ctx, repoID)
+		if err != nil {
+			return nil, err
+		}
+		return contentstore.New(blobs, deps.Store), nil
 	}
 	_, err := deps.Store.CreateRepo(ctx, "g1", "G", "https://x/g.git", "", "main")
 	require.NoError(t, err)
+
 	rr := adminDo(t, deps, "DELETE", "/api/admin/repos/g1", "")
-	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	require.Equal(t, http.StatusBadGateway, rr.Code, rr.Body.String())
 	repo, _ := deps.Store.GetRepo(ctx, "g1")
+	require.NotNil(t, repo, "rows stay when content deletion fails")
+
+	fail = false
+	rr = adminDo(t, deps, "DELETE", "/api/admin/repos/g1", "")
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	require.Equal(t, 2, calls)
+	repo, _ = deps.Store.GetRepo(ctx, "g1")
 	require.Nil(t, repo)
 }

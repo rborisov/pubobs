@@ -14,9 +14,13 @@ func handleAdminSetRepoStrictCredentials(deps *Deps) http.HandlerFunc {
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
 			return
 		}
-		if rejectNativeRepo(w, r, deps, id) {
+		// Writes git state: in flight against an import, routed by the
+		// row re-read after Begin.
+		_, end, ok := beginGitRepoWrite(w, r, deps, id)
+		if !ok {
 			return
 		}
+		defer end()
 		var body struct {
 			Strict bool `json:"strict"`
 		}

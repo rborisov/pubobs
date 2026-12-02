@@ -116,9 +116,13 @@ func handleAdminImportRepo(deps *Deps) http.HandlerFunc {
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
 			return
 		}
-		if rejectNativeRepo(w, r, deps, id) {
+		// Writes git state: in flight against an import, routed by the
+		// row re-read after Begin.
+		_, end, ok := beginGitRepoWrite(w, r, deps, id)
+		if !ok {
 			return
 		}
+		defer end()
 		n, err := importRepoFromGit(r.Context(), deps, id, claims.UserID)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "import failed: "+err.Error())
@@ -182,10 +186,14 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		existing, ok := loadRepoOrFail(w, r, deps, id)
+		// In flight against an import (a remote/creds change must not race
+		// the flip), routed by the row re-read after Begin so git
+		// credentials never land on a repo that became native meanwhile.
+		existing, end, ok := beginRepoWrite(w, r, deps, id)
 		if !ok {
 			return
 		}
+		defer end()
 		encCreds := ""
 		if existing.ContentBackend == contentBackendNative {
 			if body.RemoteURL != "" || body.Username != "" || body.Password != "" {
@@ -238,12 +246,18 @@ func handleAdminDeleteRepo(deps *Deps) http.HandlerFunc {
 		if !requireRepoManage(r.Context(), deps, claims, id, w) {
 			return
 		}
-		repo, ok := loadRepoOrFail(w, r, deps, id)
+		// In flight against an import: the delete cannot interleave with
+		// one, and routes by the row re-read after Begin.
+		repo, end, ok := beginRepoWrite(w, r, deps, id)
 		if !ok {
 			return
 		}
-		if repo.ContentBackend == contentBackendNative {
-			// Content first: on failure keep every DB row so the delete can be retried.
+		defer end()
+		// Native content goes regardless of backend: a git repo can hold
+		// leftovers of a failed or crashed import. Without a content store
+		// configured a git repo cannot have any. Content first: on failure
+		// keep every DB row so the delete can be retried.
+		if deps.Content != nil || repo.ContentBackend == contentBackendNative {
 			cs, cerr := nativeContent(r.Context(), deps, id)
 			if cerr == nil {
 				cerr = cs.DeleteRepo(r.Context(), id)

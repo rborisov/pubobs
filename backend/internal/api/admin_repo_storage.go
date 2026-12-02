@@ -32,11 +32,13 @@ func handleAdminAssignRepoStorage(deps *Deps) http.HandlerFunc {
 			return
 		}
 		repoID := chi.URLParam(r, "id")
-		repo, err := deps.Store.GetRepo(r.Context(), repoID)
-		if err != nil || repo == nil {
-			writeError(w, http.StatusNotFound, "repo not found")
+		// Reassigns the destination an import writes to: in flight against
+		// an import, routed by the row re-read after Begin.
+		repo, end, ok := beginRepoWrite(w, r, deps, repoID)
+		if !ok {
 			return
 		}
+		defer end()
 		if repo.ContentBackend == contentBackendNative {
 			writeError(w, http.StatusConflict, "native repos keep their storage destination in v1")
 			return
