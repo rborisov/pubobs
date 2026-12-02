@@ -54,3 +54,10 @@ func SetImportBlobBatchHook(f func(commit string, shas []string)) (restore func(
 	importBlobBatchHook = f
 	return func() { importBlobBatchHook = old }
 }
+
+// ResetMigrateJobs empties the bulk-migration job registry (waiting for no
+// job); the returned func empties it again, for t.Cleanup.
+func ResetMigrateJobs() (cleanup func()) {
+	migrateJobs.reset()
+	return migrateJobs.reset
+}
