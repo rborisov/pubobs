@@ -184,6 +184,7 @@ func serveAddComment(w http.ResponseWriter, r *http.Request, deps *Deps, claims 
 		Body          string `json:"body"`
 		NoteCommitSHA string `json:"note_commit_sha"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Body) == "" {
 		writeError(w, http.StatusBadRequest, "body required")
 		return
@@ -193,6 +194,16 @@ func serveAddComment(w http.ResponseWriter, r *http.Request, deps *Deps, claims 
 	if err != nil || repo == nil {
 		writeError(w, http.StatusNotFound, "repo not found")
 		return
+	}
+
+	// Native writes create the companion file server-side, so the path must
+	// name an existing note: a reader must not be able to mint arbitrary
+	// paths. (The public path gets the same gate from its note lookup.)
+	if repo.ContentBackend == contentBackendNative {
+		if note, _ := deps.Store.GetNote(r.Context(), repoID, notePath); note == nil || isNonNotePath(notePath) {
+			writeError(w, http.StatusNotFound, "note not found")
+			return
+		}
 	}
 
 	user, err := deps.Store.GetUserByID(r.Context(), claims.UserID)

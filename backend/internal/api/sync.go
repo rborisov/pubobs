@@ -423,6 +423,8 @@ func writeNativeSyncError(w http.ResponseWriter, repoID string, err error) {
 	switch {
 	case errors.As(err, &conflict):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "conflict", "paths": conflict.Paths})
+	case errors.Is(err, contentstore.ErrInvalidPath):
+		writeError(w, http.StatusBadRequest, "invalid path")
 	case errors.Is(err, contentstore.ErrContention):
 		w.Header().Set("Retry-After", "1")
 		writeError(w, http.StatusServiceUnavailable, "too much contention, sync again")

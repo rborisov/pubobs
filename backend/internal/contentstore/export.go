@@ -10,8 +10,13 @@ import (
 
 // safeZipName reports whether p can be used verbatim as a zip entry name:
 // relative, forward-slash separated, with no empty, "." or ".." segments.
-func safeZipName(p string) bool {
-	if p == "" || strings.ContainsAny(p, "\\\x00") || strings.HasPrefix(p, "/") {
+func safeZipName(p string) bool { return validPath(p) }
+
+// validPath reports whether p is a legal repo path: relative, slash-separated,
+// no NUL or backslash, and no empty, "." or ".." segments. Commit enforces it
+// so nothing Export could not stream is ever stored.
+func validPath(p string) bool {
+	if p == "" || strings.ContainsAny(p, "\\\x00\r\n") || strings.HasPrefix(p, "/") {
 		return false
 	}
 	for _, seg := range strings.Split(p, "/") {

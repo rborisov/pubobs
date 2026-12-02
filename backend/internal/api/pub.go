@@ -618,12 +618,12 @@ func decryptNoteRenderHTML(keyB64 string, ciphertext []byte) (string, error) {
 // bearer token comments under their account identity (client-supplied name is
 // ignored — no spoofing). Everyone else is anonymous: the sanitized client name,
 // or "anonym" when blank.
-func resolveCommenter(r *http.Request, deps *Deps, clientName string) (name, email string) {
+func resolveCommenter(r *http.Request, deps *Deps, clientName string) (name, email, userID string) {
 	tokenStr := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if tokenStr != "" {
 		if claims, err := auth.VerifyAccessToken(deps.Config.SecretKey, tokenStr); err == nil {
 			if user, uerr := deps.Store.GetUserByID(r.Context(), claims.UserID); uerr == nil && user != nil {
-				return user.Name, user.Email
+				return user.Name, user.Email, user.ID
 			}
 		}
 	}
@@ -631,7 +631,7 @@ func resolveCommenter(r *http.Request, deps *Deps, clientName string) (name, ema
 	if name == "" {
 		name = "anonym"
 	}
-	return name, ""
+	return name, "", ""
 }
 
 func handlePubPostComment(deps *Deps) http.HandlerFunc {
@@ -666,14 +666,12 @@ func handlePubPostComment(deps *Deps) http.HandlerFunc {
 			return
 		}
 
-		name, email := resolveCommenter(r, deps, body.AuthorName)
+		name, email, userID := resolveCommenter(r, deps, body.AuthorName)
 
 		if repo.ContentBackend == contentBackendNative {
-			authorID := "guest:" + name
-			if email != "" {
-				if claims, cerr := auth.VerifyAccessToken(deps.Config.SecretKey, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); cerr == nil {
-					authorID = claims.UserID
-				}
+			authorID := userID
+			if authorID == "" {
+				authorID = "guest:" + name
 			}
 			if err := appendNativeComment(r.Context(), deps, repoID, notePath, authorID, name, email, body.Body, body.NoteCommitSHA); err != nil {
 				writeContentError(w, err)

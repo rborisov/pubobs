@@ -206,3 +206,45 @@ func TestAdminStorageUsage_nilCache(t *testing.T) {
 	api.BuildRouter(deps).ServeHTTP(rr, req)
 	require.NotEqual(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
 }
+
+func TestAddComment_nativeRejectsNonNotePaths(t *testing.T) {
+	deps := newNativeDeps(t)
+	nativeNote(t, deps, "n.md", "# n")
+	cs, _ := deps.Content(context.Background(), "r1")
+	before, _ := cs.Head(context.Background(), "r1")
+	// a note row with a non-note path must be refused too
+	_, err := deps.Store.UpsertNote(context.Background(), "r1", "_pubobs/x.md")
+	require.NoError(t, err)
+	for _, p := range []string{"../x.md", "a/../../b.md", "a%0Ab.md", "_pubobs/x.md", "ghost.md", "n-comments.md"} {
+		rr := nativeReq(t, deps, "u1", "POST", "/api/repos/r1/notes/"+p+"/comments", cbody("evil", ""))
+		require.GreaterOrEqual(t, rr.Code, 400, p)
+		require.Less(t, rr.Code, 500, p)
+	}
+	after, _ := cs.Head(context.Background(), "r1")
+	require.Equal(t, before.Seq, after.Seq)
+	require.Len(t, after.Files, 1)
+}
+
+func TestCommentStripe_sameKeySameStripe(t *testing.T) {
+	require.Same(t, api.CommentStripe("r1", "a-comments.md"), api.CommentStripe("r1", "a-comments.md"))
+	seen := map[any]bool{}
+	for i := 0; i < 1000; i++ {
+		seen[api.CommentStripe("r1", fmt.Sprintf("p%d-comments.md", i))] = true
+	}
+	require.LessOrEqual(t, len(seen), 64)
+}
+
+func TestPubComment_nativeAuthenticatedUserWithoutEmailKeepsID(t *testing.T) {
+	deps := newNativeDeps(t)
+	nativeNote(t, deps, "n.md", "# n")
+	require.NoError(t, deps.Store.SetRepoAllowGuest(context.Background(), "r1", true))
+	deps.Store.UpsertUser(context.Background(), "u3", "", "NoMail")
+	req := httptest.NewRequest("POST", "/pub/r1/notes/n.md/comments", strings.NewReader(`{"body":"hi"}`))
+	req.Header.Set("Authorization", bearerHeader(t, deps, "u3", "", false))
+	rr := httptest.NewRecorder()
+	api.BuildRouter(deps).ServeHTTP(rr, req)
+	require.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+	rows, err := deps.Store.ListSnapshots(context.Background(), "r1", 1, 0)
+	require.NoError(t, err)
+	require.Equal(t, "u3", rows[0].AuthorUserID)
+}

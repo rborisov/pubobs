@@ -62,6 +62,8 @@ func writeContentError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, contentstore.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not found")
+	case errors.Is(err, contentstore.ErrInvalidPath):
+		writeError(w, http.StatusBadRequest, "invalid path")
 	case errors.Is(err, contentstore.ErrContention):
 		writeError(w, http.StatusServiceUnavailable, "too much contention, retry")
 	default:

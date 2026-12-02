@@ -79,3 +79,26 @@ func TestExport_rejectsUnsafeNames(t *testing.T) {
 		}
 	}
 }
+
+func TestCommit_rejectsInvalidPaths(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.s.Commit(ctx, "r1", []Change{{Path: "ok.md", Content: []byte("x")}}, "u", "m", false); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := e.s.Head(ctx, "r1")
+	for _, p := range []string{"", ".", "..", "../x", "a/../../b", "/abs", "a\\b", "a\x00b", "a//b", "a/./b", "a/", "x\n/y"} {
+		for _, del := range []bool{false, true} {
+			_, err := e.s.Commit(ctx, "r1", []Change{
+				{Path: "fine.md", Content: []byte("y")},
+				{Path: p, Content: []byte("z"), Delete: del},
+			}, "u", "m", false)
+			if !errors.Is(err, ErrInvalidPath) {
+				t.Errorf("path %q delete=%v: got %v, want ErrInvalidPath", p, del, err)
+			}
+		}
+	}
+	after, _ := e.s.Head(ctx, "r1")
+	if after.Seq != before.Seq || len(after.Files) != 1 {
+		t.Fatalf("head changed: %+v", after)
+	}
+}

@@ -19,6 +19,10 @@ import (
 // does not exist.
 var ErrNotFound = errors.New("contentstore: not found")
 
+// ErrInvalidPath is returned (wrapped with the path) by Commit for a change
+// path that is not a legal repo path. Nothing is written.
+var ErrInvalidPath = errors.New("contentstore: invalid path")
+
 // ErrContention is returned (wrapped) when Commit lost the seq race
 // maxCASAttempts times in a row.
 var ErrContention = errors.New("contentstore: too much contention")
@@ -164,8 +168,8 @@ func (s *Store) Commit(ctx context.Context, repoID string, changes []Change, aut
 	prep := make([]prepared, 0, len(changes))
 	seen := make(map[string]bool, len(changes))
 	for _, c := range changes {
-		if c.Path == "" {
-			return 0, errors.New("contentstore: empty path")
+		if !validPath(c.Path) {
+			return 0, fmt.Errorf("%w: %q", ErrInvalidPath, c.Path)
 		}
 		if seen[c.Path] {
 			return 0, fmt.Errorf("contentstore: duplicate path %q", c.Path)

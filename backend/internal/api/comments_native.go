@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand"
 	"strings"
 	"sync"
@@ -18,10 +19,17 @@ import (
 // commenters race on one companion file.
 const maxCommentAttempts = 10
 
-// commentLocks serialises in-process commenters per companion file, so the
+// commentStripes serialises in-process commenters per companion file, so the
 // read-modify-write rarely conflicts; the CAS retry loop still covers other
-// writers (a sync touching the file, or another process).
-var commentLocks sync.Map // repoID+"\x00"+path -> *sync.Mutex
+// writers (a sync touching the file, or another process). A fixed stripe
+// array keeps memory bounded however many distinct paths are commented on.
+var commentStripes [64]sync.Mutex
+
+func commentStripe(repoID, path string) *sync.Mutex {
+	h := fnv.New32a()
+	h.Write([]byte(repoID + "\x00" + path))
+	return &commentStripes[h.Sum32()%uint32(len(commentStripes))]
+}
 
 func nativeContent(ctx context.Context, deps *Deps, repoID string) (*contentstore.Store, error) {
 	if deps.Content == nil {
@@ -83,9 +91,9 @@ func appendNativeComment(ctx context.Context, deps *Deps, repoID, notePath, auth
 		return err
 	}
 	path := gitcache.CommentsFilePath(notePath)
-	mu, _ := commentLocks.LoadOrStore(repoID+"\x00"+path, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	mu := commentStripe(repoID, path)
+	mu.Lock()
+	defer mu.Unlock()
 	for attempt := 0; attempt < maxCommentAttempts; attempt++ {
 		data, ref, err := cs.ReadFile(ctx, repoID, 0, path)
 		baseVer := ref.Ver
