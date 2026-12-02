@@ -125,12 +125,7 @@ func TestGetOrClone_AuthFailureBacksOffInsteadOfRetryingEveryRequest(t *testing.
 	seedBareRepo(t, bareURL)
 
 	var requests atomic.Int32
-	srv := newAuthRequiredGitServer(t, bareURL, "validuser", "validpass")
-	origHandler := srv.Config.Handler
-	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		origHandler.ServeHTTP(w, r)
-	})
+	srv := newAuthRequiredGitServerWithHook(t, bareURL, "validuser", "validpass", func() { requests.Add(1) })
 
 	origBackoff := gitcache.AuthFailBackoff
 	gitcache.AuthFailBackoff = 200 * time.Millisecond
@@ -200,6 +195,14 @@ func gitHTTPBackendPath(t *testing.T) string {
 // classified as ErrGitAuthFailed (not just bounded by the timeout).
 func newAuthRequiredGitServer(t *testing.T, bareDir, wantUser, wantPass string) *httptest.Server {
 	t.Helper()
+	return newAuthRequiredGitServerWithHook(t, bareDir, wantUser, wantPass, nil)
+}
+
+// newAuthRequiredGitServerWithHook is newAuthRequiredGitServer calling
+// onRequest (if non-nil) on every request. The hook is fixed before the
+// server starts: swapping srv.Config.Handler afterwards races its goroutines.
+func newAuthRequiredGitServerWithHook(t *testing.T, bareDir, wantUser, wantPass string, onRequest func()) *httptest.Server {
+	t.Helper()
 	backend := gitHTTPBackendPath(t)
 	handler := &cgi.Handler{
 		Path: backend,
@@ -211,6 +214,9 @@ func newAuthRequiredGitServer(t *testing.T, bareDir, wantUser, wantPass string) 
 		},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if onRequest != nil {
+			onRequest()
+		}
 		user, pass, ok := r.BasicAuth()
 		if !ok || user != wantUser || pass != wantPass {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
