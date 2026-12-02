@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -141,7 +142,7 @@ func handlePubListNotes(deps *Deps) http.HandlerFunc {
 			CommentCount   int      `json:"comment_count"`
 		}
 
-		commentCounts, _ := deps.Cache.CommentCounts(repoID)
+		commentCounts := commentCounts(r.Context(), deps, repo)
 
 		items := make([]noteItem, 0, len(notes))
 		for _, n := range notes {
@@ -571,7 +572,11 @@ func handlePubGetAsset(deps *Deps) http.HandlerFunc {
 			// Not in the asset store yet — likely synced before this feature
 			// shipped. Fall back to the git checkout and backfill so the next
 			// request hits the fast path.
-			data, err = deps.Cache.ReadAsset(repoID, assetPath)
+			if deps.Cache != nil {
+				data, err = deps.Cache.ReadAsset(repoID, assetPath)
+			} else {
+				err = errors.New("asset not found")
+			}
 			if err != nil {
 				writeError(w, http.StatusNotFound, "asset not found")
 				return

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,4 +112,35 @@ func appendNativeComment(ctx context.Context, deps *Deps, repoID, notePath, auth
 		}
 	}
 	return fmt.Errorf("%w: comment on %s kept conflicting", contentstore.ErrContention, notePath)
+}
+
+// commentCounts maps note path to its comment count. Native repos count the
+// *-comments.md files in the head manifest; git repos walk the local clone.
+func commentCounts(ctx context.Context, deps *Deps, repo *model.Repo) map[string]int {
+	counts := map[string]int{}
+	if repo.ContentBackend != contentBackendNative {
+		if deps.Cache != nil {
+			counts, _ = deps.Cache.CommentCounts(repo.ID)
+		}
+		return counts
+	}
+	cs, err := nativeContent(ctx, deps, repo.ID)
+	if err != nil {
+		return counts
+	}
+	head, err := cs.Head(ctx, repo.ID)
+	if err != nil || head == nil {
+		return counts
+	}
+	for _, f := range head.Files {
+		if !strings.HasSuffix(f.Path, "-comments.md") {
+			continue
+		}
+		data, _, err := cs.ReadFile(ctx, repo.ID, head.Seq, f.Path)
+		if err != nil {
+			continue
+		}
+		counts[strings.TrimSuffix(f.Path, "-comments.md")+".md"] = len(gitcache.ParseComments(string(data)))
+	}
+	return counts
 }

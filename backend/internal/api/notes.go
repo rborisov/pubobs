@@ -24,7 +24,7 @@ func isNonNotePath(path string) bool {
 // cred decrypt failure, clone/fetch error), notes are returned unchanged so
 // list endpoints still work in tests and transient outage scenarios.
 func reconcileNotesWithGit(ctx context.Context, deps *Deps, repo *model.Repo, notes []*model.Note) ([]*model.Note, error) {
-	if deps.Cache == nil || len(notes) == 0 {
+	if deps.Cache == nil || repo.ContentBackend == contentBackendNative || len(notes) == 0 {
 		return notes, nil
 	}
 
@@ -85,7 +85,7 @@ func pruneOrphanNote(ctx context.Context, deps *Deps, repoID, path string) {
 // readable content when the encrypted render blob was deleted but the source
 // file remains in git.
 func readNoteMarkdownFromGit(ctx context.Context, deps *Deps, repo *model.Repo, notePath string) (string, error) {
-	if deps.Cache == nil {
+	if deps.Cache == nil || repo.ContentBackend == contentBackendNative {
 		return "", nil
 	}
 	credJSON, err := decryptCreds(deps, repo.EncryptedCreds)

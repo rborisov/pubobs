@@ -36,10 +36,14 @@ func handleAdminStorageUsage(deps *Deps) http.HandlerFunc {
 		if !requireAdmin(claims, w) {
 			return
 		}
-		freeBytes, _, err := deps.Cache.DiskUsage()
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "disk usage check failed")
-			return
+		var freeBytes int64
+		if deps.Cache != nil {
+			var err error
+			freeBytes, _, err = deps.Cache.DiskUsage()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "disk usage check failed")
+				return
+			}
 		}
 
 		dests, err := deps.Store.ListStorageDestinations(r.Context())

@@ -167,3 +167,42 @@ func TestComments_nativeOutdatedWhenNoteChanges(t *testing.T) {
 	require.Equal(t, true, out[0]["is_outdated"])
 	require.Equal(t, false, out[1]["is_outdated"])
 }
+
+func TestListNotes_nativeNilCacheCommentCounts(t *testing.T) {
+	deps := newNativeDeps(t)
+	require.Nil(t, deps.Cache)
+	nativeNote(t, deps, "a.md", "# a")
+	nativeNote(t, deps, "b.md", "# b")
+	require.NoError(t, deps.Store.SetRepoAllowGuest(context.Background(), "r1", true))
+	for i := 0; i < 2; i++ {
+		require.Equal(t, http.StatusCreated, nativeReq(t, deps, "u1", "POST", "/api/repos/r1/notes/a.md/comments", cbody("c", "")).Code)
+	}
+
+	rr := httptest.NewRecorder()
+	api.BuildRouter(deps).ServeHTTP(rr, httptest.NewRequest("GET", "/pub/r1", nil))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var resp struct {
+		Notes []struct {
+			Path         string `json:"path"`
+			CommentCount int    `json:"comment_count"`
+		} `json:"notes"`
+	}
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	counts := map[string]int{}
+	for _, n := range resp.Notes {
+		counts[n.Path] = n.CommentCount
+	}
+	require.Equal(t, map[string]int{"a.md": 2, "b.md": 0}, counts)
+
+	rr = nativeReq(t, deps, "u1", "GET", "/api/repos/r1/notes", "")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+}
+
+func TestAdminStorageUsage_nilCache(t *testing.T) {
+	deps := newNativeDeps(t)
+	req := httptest.NewRequest("GET", "/api/admin/storage-usage", nil)
+	req.Header.Set("Authorization", bearerHeader(t, deps, "u1", "alice@x.com", true))
+	rr := httptest.NewRecorder()
+	api.BuildRouter(deps).ServeHTTP(rr, req)
+	require.NotEqual(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+}
