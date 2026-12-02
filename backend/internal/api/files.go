@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pubobs/backend/internal/auth"
@@ -22,6 +23,11 @@ func handleListFiles(deps *Deps) http.HandlerFunc {
 		role, _ := deps.Store.GetUserRole(r.Context(), claims.UserID, repoID)
 		if !claims.IsAdmin && !model.RoleAtLeast(role, "reader") {
 			writeError(w, http.StatusForbidden, "reader role required")
+			return
+		}
+
+		if repo.ContentBackend == contentBackendNative {
+			serveNativeFiles(deps, w, r, repoID)
 			return
 		}
 
@@ -46,4 +52,33 @@ func handleListFiles(deps *Deps) http.HandlerFunc {
 		deps.Store.TouchLastUsedAt(r.Context(), repoID)
 		writeJSON(w, http.StatusOK, entries)
 	}
+}
+
+// serveNativeFiles answers GET /files for a native repo from the head
+// manifest: the same note set git mode lists (every *.md), with the
+// manifest ver as SHA. It never touches deps.Cache.
+func serveNativeFiles(deps *Deps, w http.ResponseWriter, r *http.Request, repoID string) {
+	cs, ok := contentFor(deps, w, r, repoID)
+	if !ok {
+		return
+	}
+	head, err := cs.Head(r.Context(), repoID)
+	if err != nil {
+		writeContentError(w, err)
+		return
+	}
+	entries := []model.FileEntry{}
+	for _, f := range head.Files {
+		if !strings.HasSuffix(f.Path, ".md") {
+			continue
+		}
+		data, _, err := cs.ReadFile(r.Context(), repoID, head.Seq, f.Path)
+		if err != nil {
+			writeContentError(w, err)
+			return
+		}
+		entries = append(entries, model.FileEntry{Path: f.Path, Content: string(data), SHA: f.Ver})
+	}
+	deps.Store.TouchLastUsedAt(r.Context(), repoID)
+	writeJSON(w, http.StatusOK, entries)
 }

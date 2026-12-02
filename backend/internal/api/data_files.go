@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pubobs/backend/internal/auth"
@@ -82,6 +83,11 @@ func handleListDataFiles(deps *Deps) http.HandlerFunc {
 		// ListDataFiles clamps 0 to the server ceiling.
 		maxBytes, _ := strconv.ParseInt(r.URL.Query().Get("max_bytes"), 10, 64)
 
+		if repo.ContentBackend == contentBackendNative {
+			serveNativeDataFiles(deps, w, r, repoID, exts, maxBytes)
+			return
+		}
+
 		credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "cred decrypt failed")
@@ -101,4 +107,55 @@ func handleListDataFiles(deps *Deps) http.HandlerFunc {
 		deps.Store.TouchLastUsedAt(r.Context(), repoID)
 		writeJSON(w, http.StatusOK, list)
 	}
+}
+
+// serveNativeDataFiles mirrors gitcache.ListDataFiles over the head manifest:
+// same extension matching (case-insensitive), same exclusions (notes and
+// _pubobs/), same ceiling clamp, same too_large / not_utf8 skip reasons.
+func serveNativeDataFiles(deps *Deps, w http.ResponseWriter, r *http.Request, repoID string, exts []string, maxBytes int64) {
+	cs, ok := contentFor(deps, w, r, repoID)
+	if !ok {
+		return
+	}
+	if maxBytes <= 0 || maxBytes > gitcache.MaxDataFileBytes {
+		maxBytes = gitcache.MaxDataFileBytes
+	}
+	head, err := cs.Head(r.Context(), repoID)
+	if err != nil {
+		writeContentError(w, err)
+		return
+	}
+	out := gitcache.DataFileList{Files: []gitcache.DataFile{}, Skipped: []gitcache.SkippedDataFile{}}
+	for _, f := range head.Files {
+		lower := strings.ToLower(f.Path)
+		if strings.HasPrefix(f.Path, "_pubobs/") || strings.HasSuffix(lower, ".md") {
+			continue
+		}
+		matched := false
+		for _, e := range exts {
+			if strings.HasSuffix(lower, "."+e) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		if f.Size > maxBytes {
+			out.Skipped = append(out.Skipped, gitcache.SkippedDataFile{Path: f.Path, Size: f.Size, Reason: "too_large"})
+			continue
+		}
+		data, _, err := cs.ReadFile(r.Context(), repoID, head.Seq, f.Path)
+		if err != nil {
+			writeContentError(w, err)
+			return
+		}
+		if !utf8.Valid(data) {
+			out.Skipped = append(out.Skipped, gitcache.SkippedDataFile{Path: f.Path, Size: f.Size, Reason: "not_utf8"})
+			continue
+		}
+		out.Files = append(out.Files, gitcache.DataFile{Path: f.Path, Content: string(data), SHA: f.Ver, Size: f.Size})
+	}
+	deps.Store.TouchLastUsedAt(r.Context(), repoID)
+	writeJSON(w, http.StatusOK, out)
 }
