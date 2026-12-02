@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -204,31 +205,56 @@ func TestAdminDeleteRepo_nativeNilContentIs502(t *testing.T) {
 	require.Equal(t, int64(1), head)
 }
 
-func TestAdminDeleteRepo_lookupErrorDeletesNothing(t *testing.T) {
+// corruptLookupDeps returns deps whose Store works normally for writes but
+// whose GetRepo("r1") fails: a non-numeric value in an integer column makes
+// scanRepo error, while DELETE FROM repos still succeeds. r1 is native with
+// one committed snapshot.
+func corruptLookupDeps(t *testing.T) (*api.Deps, *sql.DB) {
+	t.Helper()
 	deps := newTestDeps(t)
-	path := filepath.Join(t.TempDir(), "p.db")
-	d, err := db.Open(path)
+	d, err := db.Open(filepath.Join(t.TempDir(), "p.db"))
 	require.NoError(t, err)
+	t.Cleanup(func() { d.Close() })
 	ctx := context.Background()
-	st := store.New(d)
-	_, err = st.CreateRepo(ctx, "r1", "R", "", "", "main")
+	deps.Store = store.New(d)
+	deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
+	_, err = deps.Store.CreateRepo(ctx, "r1", "R", "", "", "main")
 	require.NoError(t, err)
-	require.NoError(t, st.SetContentBackend(ctx, "r1", "native"))
-	require.NoError(t, d.Close()) // every lookup now errors
-	deps.Store = st
+	require.NoError(t, deps.Store.SetContentBackend(ctx, "r1", "native"))
+	require.NoError(t, deps.Store.AppendSnapshot(ctx, model.SnapshotRow{RepoID: "r1", Seq: 1, AuthorUserID: "u", Message: "m"}))
+	_, err = d.Exec(`UPDATE repos SET migration_total='not-a-number' WHERE id='r1'`)
+	require.NoError(t, err)
+	_, err = deps.Store.GetRepo(ctx, "r1")
+	require.Error(t, err, "precondition: lookup must fail")
 	deps.Content = func(context.Context, string) (*contentstore.Store, error) {
 		t.Fatal("content store must not be touched when the lookup fails")
 		return nil, nil
 	}
+	return deps, d
+}
+
+func countRows(t *testing.T, d *sql.DB, q string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, d.QueryRow(q).Scan(&n))
+	return n
+}
+
+func TestAdminDeleteRepo_lookupErrorDeletesNothing(t *testing.T) {
+	deps, d := corruptLookupDeps(t)
 	rr := adminDo(t, deps, "DELETE", "/api/admin/repos/r1", "")
 	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Equal(t, 1, countRows(t, d, `SELECT COUNT(*) FROM repos WHERE id='r1'`))
+	require.Equal(t, 1, countRows(t, d, `SELECT COUNT(*) FROM repo_snapshots WHERE repo_id='r1'`))
+}
 
-	d2, err := db.Open(path)
-	require.NoError(t, err)
-	defer d2.Close()
-	repo, err := store.New(d2).GetRepo(ctx, "r1")
-	require.NoError(t, err)
-	require.NotNil(t, repo)
+func TestRejectNativeRepo_lookupErrorDoesNotFallThrough(t *testing.T) {
+	deps, d := corruptLookupDeps(t)
+	rr := adminDo(t, deps, "PUT", "/api/repos/r1/git-credential", `{"username":"u","token":"t"}`)
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.Equal(t, 0, countRows(t, d, `SELECT COUNT(*) FROM repo_user_credentials`))
+	rr = adminDo(t, deps, "PUT", "/api/admin/repos/r1/strict-credentials", `{"strict":true}`)
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
 }
 
 func TestAdminDeleteRepo_missingRepoIs404(t *testing.T) {
