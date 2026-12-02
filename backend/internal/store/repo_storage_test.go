@@ -81,3 +81,24 @@ func TestResetRunningMigrations(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "idle", r2.MigrationStatus)
 }
+
+func TestCountReposWithContentOnDestination(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	require.NoError(t, s.CreateStorageDestination(ctx, &model.StorageDestination{ID: "d1", Name: "d1"}))
+	d1 := "d1"
+	_, err := s.CreateRepo(ctx, "g1", "G", "https://x/g.git", "", "main")
+	require.NoError(t, err)
+	require.NoError(t, s.SetRepoStorageDestination(ctx, "g1", &d1))
+	n, err := s.CountReposWithContentOnDestination(ctx, "d1")
+	require.NoError(t, err)
+	require.Equal(t, 0, n, "a git repo without snapshots holds no content")
+
+	_, err = s.CreateRepoWithBackend(ctx, "n1", "N", "", "", "main", "native")
+	require.NoError(t, err)
+	require.NoError(t, s.SetRepoStorageDestination(ctx, "n1", &d1))
+	require.NoError(t, s.AppendSnapshot(ctx, model.SnapshotRow{RepoID: "g1", Seq: 1, AuthorUserID: "u", Message: "m"}))
+	n, err = s.CountReposWithContentOnDestination(ctx, "d1")
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+}

@@ -228,6 +228,22 @@ func (s *Store) ResetRunningMigrations(ctx context.Context) (int, error) {
 	return int(n), err
 }
 
+// CountReposWithContentOnDestination counts the repos assigned to destID
+// whose snapshot content (stored versions) lives there: native repos, and
+// any repo with snapshot rows (e.g. a git repo with leftover native history).
+func (s *Store) CountReposWithContentOnDestination(ctx context.Context, destID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM repos r
+		WHERE r.storage_destination_id=?
+		  AND (r.content_backend='native'
+		       OR EXISTS (SELECT 1 FROM repo_snapshots s WHERE s.repo_id=r.id))`, destID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count repos with content on destination: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) CountReposUsingDestination(ctx context.Context, destID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,

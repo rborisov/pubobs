@@ -114,6 +114,20 @@ func handleAdminUpdateDestination(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "name is required")
 			return
 		}
+		// Snapshot content is not migrated between buckets: while repos keep
+		// stored versions on this destination its location (endpoint,
+		// bucket, region) is fixed. Name and credentials may change.
+		if b.S3Endpoint != existing.S3Endpoint || b.S3Bucket != existing.S3Bucket || b.S3Region != existing.S3Region {
+			n, err := deps.Store.CountReposWithContentOnDestination(r.Context(), id)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "check destination usage failed")
+				return
+			}
+			if n > 0 {
+				writeError(w, http.StatusConflict, "repositories keep stored versions on this destination; its endpoint, bucket and region can no longer be changed (only its name and credentials)")
+				return
+			}
+		}
 		existing.Name = b.Name
 		existing.S3Endpoint = b.S3Endpoint
 		existing.S3Bucket = b.S3Bucket
