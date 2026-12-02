@@ -6,6 +6,8 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -18,6 +20,70 @@ type S3RenderStore struct {
 	client    *minio.Client
 	bucket    string
 	keyPrefix string
+
+	// Some providers cap write requests (e.g. 5 req/sec). Mutating calls are
+	// spaced by writeGap and retried with backoff when the provider still
+	// answers with a rate-limit error.
+	mu        sync.Mutex
+	nextWrite time.Time
+}
+
+const (
+	writeGap     = 250 * time.Millisecond // <= 4 mutating requests/sec
+	rateRetries  = 8
+	rateBackoff0 = 500 * time.Millisecond
+)
+
+// isRateLimited reports whether err is a provider throttling response.
+func isRateLimited(err error) bool {
+	if err == nil {
+		return false
+	}
+	r := minio.ToErrorResponse(err)
+	switch r.Code {
+	case "SlowDown", "TooManyRequests", "RequestLimitExceeded", "Throttling", "ThrottlingException":
+		return true
+	}
+	if r.StatusCode == 429 || r.StatusCode == 503 {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "rate limit")
+}
+
+// throttle blocks until the next mutating request may be sent.
+func (s *S3RenderStore) throttle() {
+	s.mu.Lock()
+	now := time.Now()
+	at := s.nextWrite
+	if at.Before(now) {
+		at = now
+	}
+	s.nextWrite = at.Add(writeGap)
+	s.mu.Unlock()
+	if d := at.Sub(now); d > 0 {
+		time.Sleep(d)
+	}
+}
+
+// mutate runs a mutating request under the spacing gate, retrying rate-limit
+// errors with exponential backoff.
+func (s *S3RenderStore) mutate(fn func() error) error {
+	return retryRateLimited(s.throttle, fn, rateBackoff0, rateRetries)
+}
+
+func retryRateLimited(before func(), fn func() error, backoff time.Duration, attempts int) error {
+	var err error
+	for i := 0; i < attempts; i++ {
+		before()
+		if err = fn(); !isRateLimited(err) {
+			return err
+		}
+		time.Sleep(backoff)
+		if backoff < 8*time.Second {
+			backoff *= 2
+		}
+	}
+	return err
 }
 
 func NewS3(endpoint, bucket, accessKey, secretKey, region string, useSSL bool, keyPrefix string) (*S3RenderStore, error) {
@@ -40,12 +106,14 @@ func (s *S3RenderStore) ObjectKey(repoID, notePath string) string {
 }
 
 func (s *S3RenderStore) Write(repoID, notePath string, data []byte) error {
-	_, err := s.client.PutObject(
-		context.Background(), s.bucket, s.ObjectKey(repoID, notePath),
-		bytes.NewReader(data), int64(len(data)),
-		minio.PutObjectOptions{ContentType: "application/octet-stream"},
-	)
-	return err
+	return s.mutate(func() error {
+		_, err := s.client.PutObject(
+			context.Background(), s.bucket, s.ObjectKey(repoID, notePath),
+			bytes.NewReader(data), int64(len(data)),
+			minio.PutObjectOptions{ContentType: "application/octet-stream"},
+		)
+		return err
+	})
 }
 
 func (s *S3RenderStore) Read(repoID, notePath string) ([]byte, error) {
@@ -65,7 +133,9 @@ func (s *S3RenderStore) Read(repoID, notePath string) ([]byte, error) {
 }
 
 func (s *S3RenderStore) Delete(repoID, notePath string) error {
-	err := s.client.RemoveObject(context.Background(), s.bucket, s.ObjectKey(repoID, notePath), minio.RemoveObjectOptions{})
+	err := s.mutate(func() error {
+		return s.client.RemoveObject(context.Background(), s.bucket, s.ObjectKey(repoID, notePath), minio.RemoveObjectOptions{})
+	})
 	if minio.ToErrorResponse(err).Code == "NoSuchKey" {
 		return nil
 	}
