@@ -148,3 +148,54 @@ func (g *GitRunner) RemoteBranchHead(remoteURL, credJSON, branch string) (string
 	}
 	return "", fmt.Errorf("branch %q not found on the remote", branch)
 }
+
+// CommitInfo is one commit of a first-parent log.
+type CommitInfo struct {
+	SHA         string
+	AuthorName  string
+	AuthorEmail string
+	AuthorTime  time.Time
+	Subject     string // git's subject: the first paragraph, joined into one line
+}
+
+// FirstParentLog returns the most recent max commits of rev's first-parent
+// chain (all of them when max <= 0), oldest first. Merge commits appear once,
+// as the commit on the chain; commits reachable only through a merge's other
+// parents are not listed.
+func (g *GitRunner) FirstParentLog(dir, rev string, max int) ([]CommitInfo, error) {
+	args := []string{"-c", "log.showSignature=false", "log", "--first-parent", "--reverse", "--no-color", "-z",
+		"--format=%H%x00%an%x00%ae%x00%at%x00%s"}
+	if max > 0 {
+		// --max-count limits before --reverse reorders: the newest max.
+		args = append(args, "--max-count="+strconv.Itoa(max))
+	}
+	args = append(args, rev, "--")
+	out, err := g.runRaw(dir, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	// -z ends each record with NUL; the fields are NUL-separated as well.
+	fields := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(fields) == 1 && fields[0] == "" {
+		return nil, nil
+	}
+	const n = 5
+	if len(fields)%n != 0 {
+		return nil, fmt.Errorf("git log: malformed output (%d fields)", len(fields))
+	}
+	commits := make([]CommitInfo, 0, len(fields)/n)
+	for i := 0; i < len(fields); i += n {
+		secs, err := strconv.ParseInt(fields[i+3], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("git log: bad author time %q for %s", fields[i+3], fields[i])
+		}
+		commits = append(commits, CommitInfo{
+			SHA:         fields[i],
+			AuthorName:  fields[i+1],
+			AuthorEmail: fields[i+2],
+			AuthorTime:  time.Unix(secs, 0).UTC(),
+			Subject:     fields[i+4],
+		})
+	}
+	return commits, nil
+}

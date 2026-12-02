@@ -46,3 +46,11 @@ func SetAfterRepoWriteBeginHook(f func(repoID string)) (restore func()) {
 	afterRepoWriteBegin = f
 	return func() { afterRepoWriteBegin = old }
 }
+
+// SetImportBlobBatchHook installs f, run before each history-import blob
+// batch read with the commit and the blob shas it reads.
+func SetImportBlobBatchHook(f func(commit string, shas []string)) (restore func()) {
+	old := importBlobBatchHook
+	importBlobBatchHook = f
+	return func() { importBlobBatchHook = old }
+}

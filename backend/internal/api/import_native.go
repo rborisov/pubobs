@@ -26,10 +26,13 @@ import (
 
 // ImportOpts selects how a repo is imported.
 type ImportOpts struct {
-	// History replays the default branch's first-parent commits (not
-	// implemented yet: head-only import is the only mode).
+	// History replays the default branch's first-parent commits, one
+	// snapshot per commit that changes the tree, instead of importing only
+	// the head.
 	History bool
-	// MaxCommits caps a history import.
+	// MaxCommits caps a history import to the most recent commits: 0 means
+	// importDefaultMaxCommits, larger values are clamped to
+	// importMaxCommitsLimit, negative values are rejected.
 	MaxCommits int
 	// Actor is the user running the import; it authors the imported
 	// snapshots when the repo has no owner.
@@ -38,16 +41,20 @@ type ImportOpts struct {
 
 // ImportResult describes a completed import.
 type ImportResult struct {
-	Snapshots int    // snapshots written
+	Snapshots int    // snapshots written by this import
 	Files     int    // files in the imported head
 	HeadSHA   string // remote commit the native head was verified against
+
+	// History mode only.
+	HistoryCommits        int      // first-parent commits replayed (including no-op ones)
+	SkippedHistoryEntries []string // "<short-sha>:<path>" examples, at most importSkippedExamples
+	SkippedHistoryTotal   int      // unrepresentable historical entries skipped
 }
 
 var (
-	errImportHistory      = errors.New("history import not implemented yet")
+	errImportBadOpts      = errors.New("invalid import options")
 	errImportRepoNotFound = errors.New("repo not found")
 	errImportNotGit       = errors.New("repo already uses native storage")
-	errImportHasSnapshots = errors.New("repo already has native snapshots that were not written by an import (was it rolled back to git?); remove them before importing again")
 	errImportLocked       = errors.New("repo is busy: a migration is already running, or syncs did not finish in time; try again")
 	// errImportGit wraps a failed git operation. Its message is always
 	// credential-redacted.
@@ -64,9 +71,17 @@ const importMaxAttempts = 2
 // importTimeout bounds an import started from the endpoint.
 const importTimeout = 30 * time.Minute
 
-// importMessagePrefix starts the message of every snapshot an import writes;
-// it identifies leftovers of a crashed import, which are safe to discard.
+// importMessagePrefix starts the message of a head-only import's snapshot.
 const importMessagePrefix = "Imported from "
+
+const (
+	// importDefaultMaxCommits is the history cap when none is requested.
+	importDefaultMaxCommits = 500
+	// importMaxCommitsLimit is the largest history cap a request may ask for.
+	importMaxCommitsLimit = 5000
+	// importSkippedExamples caps the skipped-entry examples in a result.
+	importSkippedExamples = 50
+)
 
 var (
 	// importLockWait bounds how long an import waits for in-flight syncs.
@@ -77,14 +92,30 @@ var (
 	// importAfterCommitHook, if set (tests only), runs after each attempt's
 	// commit, while its clone still exists, and before any verification.
 	importAfterCommitHook func(attempt int)
+	// importBlobBatchHook, if set (tests only), runs before each
+	// history-import blob read with the commit and the shas it reads.
+	importBlobBatchHook func(commit string, shas []string)
 )
 
 // importToNative imports git repo repoID into native storage and flips it to
-// the native backend. On any failure the repo stays on git and the snapshots
-// written by this import are removed, so a retry starts clean.
+// the native backend. On any failure the repo stays on git.
+//
+// Cleanup rule: the snapshot head is read when the import starts (under the
+// lock). If it is 0 the repo has no native history, so leftovers of a crashed
+// import (content with no index row) are cleared first, and a failure removes
+// everything this import wrote. If it is above 0 (for example a repo that was
+// rolled back to git) existing snapshots are never deleted: the import appends
+// on top of them, and a failure leaves what it appended in place.
 func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportOpts) (ImportResult, error) {
 	if opts.History {
-		return ImportResult{}, errImportHistory
+		switch {
+		case opts.MaxCommits < 0:
+			return ImportResult{}, fmt.Errorf("%w: max_commits must not be negative", errImportBadOpts)
+		case opts.MaxCommits == 0:
+			opts.MaxCommits = importDefaultMaxCommits
+		case opts.MaxCommits > importMaxCommitsLimit:
+			opts.MaxCommits = importMaxCommitsLimit
+		}
 	}
 	if _, err := loadGitRepoForImport(ctx, deps, repoID); err != nil {
 		return ImportResult{}, err
@@ -103,38 +134,66 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 	if err != nil {
 		return ImportResult{}, err
 	}
-	if err := discardImportSnapshots(ctx, deps, cs, repoID); err != nil {
-		return ImportResult{}, err
+	startHead, err := deps.Store.SnapshotHead(ctx, repoID)
+	if err != nil {
+		return ImportResult{}, fmt.Errorf("read snapshot head: %w", err)
+	}
+	if startHead == 0 {
+		// A crash mid-commit can leave a manifest and blobs with no row.
+		if err := discardImportContent(ctx, deps, cs, repoID); err != nil {
+			return ImportResult{}, err
+		}
 	}
 	credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("decrypt repo credentials: %w", err)
 	}
 
-	author := opts.Actor
+	g := gitcache.NewGitRunner()
+	if deps.Cache != nil {
+		g = deps.Cache.Runner()
+	}
+	var res ImportResult
+	if opts.History {
+		res, err = importHistory(ctx, deps, g, cs, repo, credJSON, opts.MaxCommits, startHead)
+	} else {
+		author, authorName := importAuthor(ctx, deps, repo, opts.Actor)
+		message := importMessagePrefix + gitcache.Redact(repo.RemoteURL)
+		res, err = runImportAttempts(ctx, deps, g, repo, credJSON, startHead, func(attempt int, _ string) (string, string, int, error) {
+			return importHeadAttempt(ctx, g, cs, repo, credJSON, author, authorName, message, attempt)
+		})
+	}
+	if err == nil {
+		err = deps.Store.SetContentBackend(ctx, repoID, contentBackendNative)
+	}
+	if err != nil {
+		if startHead == 0 {
+			// Cleanup must run even when the request context is gone.
+			if cerr := discardImportContent(context.WithoutCancel(ctx), deps, cs, repoID); cerr != nil {
+				log.Printf("[pubobs] import %s: cleanup after failure: %v", repoID, cerr)
+			}
+		} else {
+			log.Printf("[pubobs] import %s failed; snapshots 1..%d existed before it and are kept, anything it appended stays on top", repoID, startHead)
+		}
+		return ImportResult{}, err
+	}
+	return res, nil
+}
+
+// importAuthor returns the index author id and display name of a head-only
+// import's snapshot: the repo owner, else the acting user.
+func importAuthor(ctx context.Context, deps *Deps, repo *model.Repo, actor string) (author, authorName string) {
+	author = actor
 	if repo.OwnerUserID != nil && *repo.OwnerUserID != "" {
 		author = *repo.OwnerUserID
 	}
-	authorName := ""
 	if u, err := deps.Store.GetUserByID(ctx, author); err == nil && u != nil {
 		authorName = u.Name
 		if authorName == "" {
 			authorName = u.Email
 		}
 	}
-
-	res, err := importHead(ctx, deps, cs, repo, credJSON, author, authorName)
-	if err == nil {
-		err = deps.Store.SetContentBackend(ctx, repoID, contentBackendNative)
-	}
-	if err != nil {
-		// Cleanup must run even when the request context is gone.
-		if cerr := discardImportSnapshots(context.WithoutCancel(ctx), deps, cs, repoID); cerr != nil {
-			log.Printf("[pubobs] import %s: cleanup after failure: %v", repoID, cerr)
-		}
-		return ImportResult{}, err
-	}
-	return res, nil
+	return author, authorName
 }
 
 func loadGitRepoForImport(ctx context.Context, deps *Deps, repoID string) (*model.Repo, error) {
@@ -151,11 +210,11 @@ func loadGitRepoForImport(ctx context.Context, deps *Deps, repoID string) (*mode
 	return repo, nil
 }
 
-// discardImportSnapshots deletes the native content and snapshot rows of a
-// repo that is still on git, provided every snapshot was written by an
-// import (a failed or crashed one). It never runs against a native repo, and
-// refuses to delete snapshots of any other origin.
-func discardImportSnapshots(ctx context.Context, deps *Deps, cs *contentstore.Store, repoID string) error {
+// discardImportContent deletes all native content and snapshot rows of a
+// repo that is still on git. Callers use it only when the import started
+// from snapshot head 0 (see importToNative). It never runs against a native
+// repo.
+func discardImportContent(ctx context.Context, deps *Deps, cs *contentstore.Store, repoID string) error {
 	repo, err := deps.Store.GetRepo(ctx, repoID)
 	if err != nil {
 		return fmt.Errorf("repo lookup: %w", err)
@@ -163,35 +222,24 @@ func discardImportSnapshots(ctx context.Context, deps *Deps, cs *contentstore.St
 	if repo == nil || repo.ContentBackend != "git" {
 		return fmt.Errorf("refusing to discard snapshots of repo %s: not on the git backend", repoID)
 	}
-	rows, err := deps.Store.ListSnapshots(ctx, repoID, importMaxAttempts+1, 0)
-	if err != nil {
-		return err
-	}
-	if len(rows) > importMaxAttempts {
-		return errImportHasSnapshots
-	}
-	for _, r := range rows {
-		if !strings.HasPrefix(r.Message, importMessagePrefix) {
-			return errImportHasSnapshots
-		}
-	}
-	// Always run: a crash mid-commit can leave a manifest with no row.
 	if err := cs.DeleteRepo(ctx, repoID); err != nil {
 		return fmt.Errorf("delete imported content: %w", err)
 	}
 	return deps.Store.DeleteRepoSnapshots(ctx, repoID)
 }
 
-// importHead imports the remote head, re-imports once if the remote moved
-// while that ran, and returns once the native head matches the remote head.
-func importHead(ctx context.Context, deps *Deps, cs *contentstore.Store, repo *model.Repo, credJSON, author, authorName string) (ImportResult, error) {
-	g := gitcache.NewGitRunner()
-	if deps.Cache != nil {
-		g = deps.Cache.Runner()
-	}
-	message := importMessagePrefix + gitcache.Redact(repo.RemoteURL)
+// importAttemptFunc runs one import attempt against a fresh clone and returns
+// the commit it imported. prevHead is the head the previous attempt imported
+// ("" on the first attempt).
+type importAttemptFunc func(attempt int, prevHead string) (headSHA, branch string, files int, err error)
+
+// runImportAttempts runs an attempt, re-checks the remote branch, re-runs
+// once if it moved meanwhile, and returns once the native head matches the
+// remote head.
+func runImportAttempts(ctx context.Context, deps *Deps, g *gitcache.GitRunner, repo *model.Repo, credJSON string, startHead int64, run importAttemptFunc) (ImportResult, error) {
+	prev := ""
 	for attempt := 1; ; attempt++ {
-		headSHA, branch, files, err := importHeadAttempt(ctx, g, cs, repo, credJSON, author, authorName, message, attempt)
+		headSHA, branch, files, err := run(attempt, prev)
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -204,13 +252,28 @@ func importHead(ctx context.Context, deps *Deps, cs *contentstore.Store, repo *m
 			if err != nil {
 				return ImportResult{}, err
 			}
-			return ImportResult{Snapshots: int(seq), Files: files, HeadSHA: headSHA}, nil
+			return ImportResult{Snapshots: int(seq - startHead), Files: files, HeadSHA: headSHA}, nil
 		}
 		if attempt >= importMaxAttempts {
 			return ImportResult{}, errImportHeadMoved
 		}
 		log.Printf("[pubobs] import %s: remote %s moved during import (%s -> %s), re-importing", repo.ID, branch, headSHA, remoteHead)
+		prev = headSHA
 	}
+}
+
+// newImportClone makes a fresh temp dir for a clone; the caller removes the
+// returned tmp.
+func newImportClone() (tmp, dir string, err error) {
+	base := importTempBase
+	if base == "" {
+		base = os.TempDir()
+	}
+	tmp, err = os.MkdirTemp(base, "pubobs-import-")
+	if err != nil {
+		return "", "", fmt.Errorf("create temp dir: %w", err)
+	}
+	return tmp, filepath.Join(tmp, "repo"), nil
 }
 
 // importHeadAttempt clones the remote into a fresh temp dir (removed before
@@ -218,16 +281,11 @@ func importHead(ctx context.Context, deps *Deps, cs *contentstore.Store, repo *m
 // no longer at the head are deleted), and verifies the native head against
 // git's blob SHAs.
 func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON, author, authorName, message string, attempt int) (headSHA, branch string, files int, err error) {
-	base := importTempBase
-	if base == "" {
-		base = os.TempDir()
-	}
-	tmp, err := os.MkdirTemp(base, "pubobs-import-")
+	tmp, dir, err := newImportClone()
 	if err != nil {
-		return "", "", 0, fmt.Errorf("create temp dir: %w", err)
+		return "", "", 0, err
 	}
 	defer os.RemoveAll(tmp)
-	dir := filepath.Join(tmp, "repo")
 
 	if err := g.Clone(dir, repo.RemoteURL, credJSON, repo.DefaultBranch); err != nil {
 		return "", "", 0, importGitError("clone", err)
@@ -293,21 +351,30 @@ func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentst
 func checkImportEntries(entries []gitcache.TreeEntry) error {
 	var bad []string
 	for _, e := range entries {
-		switch {
-		case e.Mode == "120000":
-			bad = append(bad, fmt.Sprintf("%q (symlink)", e.Path))
-		case e.Type == "commit":
-			bad = append(bad, fmt.Sprintf("%q (submodule)", e.Path))
-		case !e.IsRegularFile():
-			bad = append(bad, fmt.Sprintf("%q (unsupported mode %s)", e.Path, e.Mode))
-		case !utf8.ValidString(e.Path) || !validRepoPath(e.Path) || !contentstore.ValidPath(e.Path):
-			bad = append(bad, fmt.Sprintf("%q (invalid path)", e.Path))
+		if problem := importEntryProblem(e); problem != "" {
+			bad = append(bad, fmt.Sprintf("%q (%s)", e.Path, problem))
 		}
 	}
 	if len(bad) > 0 {
 		return fmt.Errorf("%w: unsupported entries: %s", errImportUnsupported, strings.Join(bad, ", "))
 	}
 	return nil
+}
+
+// importEntryProblem says why a tree entry cannot be stored faithfully as a
+// native file, or returns "" when it can.
+func importEntryProblem(e gitcache.TreeEntry) string {
+	switch {
+	case e.Mode == "120000":
+		return "symlink"
+	case e.Type == "commit":
+		return "submodule"
+	case !e.IsRegularFile():
+		return "unsupported mode " + e.Mode
+	case !utf8.ValidString(e.Path) || !validRepoPath(e.Path) || !contentstore.ValidPath(e.Path):
+		return "invalid path"
+	}
+	return ""
 }
 
 // verifyImportedHead checks that the native head holds exactly the git
@@ -341,7 +408,9 @@ func importGitError(op string, err error) error {
 
 // handleAdminMigrateNative runs the one-time git → native import for a repo
 // (repo admin or instance admin). It runs synchronously; a client that
-// disconnects does not abort it. Executable files (mode 100755) are imported
+// disconnects does not abort it. Body {"history": bool, "max_commits": n}
+// (history mode: max_commits 0 = 500, clamped to 5000, negative = 400).
+// Executable files (mode 100755) are imported
 // as plain files: native storage keeps no file mode.
 func handleAdminMigrateNative(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -358,19 +427,37 @@ func handleAdminMigrateNative(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
-		if body.History {
-			writeError(w, http.StatusBadRequest, "history import not available yet")
+		if body.MaxCommits < 0 {
+			writeError(w, http.StatusBadRequest, "max_commits must not be negative")
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), importTimeout)
 		defer cancel()
-		res, err := importToNative(ctx, deps, id, ImportOpts{MaxCommits: body.MaxCommits, Actor: claims.UserID})
+		res, err := importToNative(ctx, deps, id, ImportOpts{History: body.History, MaxCommits: body.MaxCommits, Actor: claims.UserID})
 		if err != nil {
 			writeImportError(w, id, err)
 			return
 		}
-		log.Printf("[pubobs] imported repo %s into native storage: %d file(s), %d snapshot(s), git head %s", id, res.Files, res.Snapshots, res.HeadSHA)
-		writeJSON(w, http.StatusOK, map[string]int{"snapshots": res.Snapshots, "files": res.Files})
+		if !body.History {
+			log.Printf("[pubobs] imported repo %s into native storage: %d file(s), %d snapshot(s), git head %s", id, res.Files, res.Snapshots, res.HeadSHA)
+			writeJSON(w, http.StatusOK, map[string]int{"snapshots": res.Snapshots, "files": res.Files})
+			return
+		}
+		log.Printf("[pubobs] imported repo %s into native storage with history: %d commit(s) replayed, %d snapshot(s), %d file(s), %d historical entr(ies) skipped, git head %s",
+			id, res.HistoryCommits, res.Snapshots, res.Files, res.SkippedHistoryTotal, res.HeadSHA)
+		examples := res.SkippedHistoryEntries
+		if examples == nil {
+			examples = []string{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"snapshots":       res.Snapshots,
+			"files":           res.Files,
+			"history_commits": res.HistoryCommits,
+			"skipped_history_entries": map[string]any{
+				"total":    res.SkippedHistoryTotal,
+				"examples": examples,
+			},
+		})
 	}
 }
 
@@ -379,7 +466,9 @@ func writeImportError(w http.ResponseWriter, repoID string, err error) {
 	switch {
 	case errors.Is(err, errImportRepoNotFound):
 		writeError(w, http.StatusNotFound, "repo not found")
-	case errors.Is(err, errImportNotGit), errors.Is(err, errImportHasSnapshots), errors.Is(err, errImportHeadMoved):
+	case errors.Is(err, errImportBadOpts):
+		writeError(w, http.StatusBadRequest, msg)
+	case errors.Is(err, errImportNotGit), errors.Is(err, errImportHeadMoved):
 		writeError(w, http.StatusConflict, msg)
 	case errors.Is(err, errImportLocked):
 		writeError(w, http.StatusServiceUnavailable, msg)

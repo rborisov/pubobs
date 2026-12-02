@@ -425,15 +425,6 @@ func TestImport_tempCloneRemovedOnAllPaths(t *testing.T) {
 	requireEmpty("after remote-head-moved failure")
 }
 
-func TestImport_historyNotImplemented(t *testing.T) {
-	bare := newImportBare(t)
-	pushToBare(t, bare, func(w string) { writeFiles(t, w, map[string]string{"a.md": "a"}) })
-	deps := newImportDeps(t, bare)
-	_, err := api.ImportToNative(context.Background(), deps, "g1", api.ImportOpts{History: true})
-	require.ErrorContains(t, err, "history import not implemented yet")
-	require.Equal(t, "git", repoBackend(t, deps, "g1"))
-}
-
 // migrateReq calls the migrate endpoint as who: "admin" is an instance admin,
 // otherwise a user id (userAdmin sets the global user-admin flag).
 func migrateReq(t *testing.T, deps *api.Deps, who string, userAdmin bool, repoID, body string) *httptest.ResponseRecorder {
@@ -466,12 +457,7 @@ func TestMigrateNativeEndpoint_roles(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, migrateReq(t, deps, "u2", false, "g1", `{}`).Code, "editor")
 	require.Equal(t, http.StatusForbidden, migrateReq(t, deps, "u2", true, "g1", `{}`).Code, "user admin with only editor role")
 
-	rr := migrateReq(t, deps, "u4", true, "g1", `{"history":true,"max_commits":10}`)
-	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), "history import not available yet")
-	require.Equal(t, "git", repoBackend(t, deps, "g1"))
-
-	rr = migrateReq(t, deps, "u4", true, "g1", `{}`)
+	rr := migrateReq(t, deps, "u4", true, "g1", `{}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var resp map[string]int
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))

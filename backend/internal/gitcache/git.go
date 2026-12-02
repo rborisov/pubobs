@@ -364,10 +364,22 @@ func (g *GitRunner) runCtx(ctx context.Context, dir string, identityEnv []string
 
 // Clone clones remoteURL into dir using a shallow single-branch clone.
 func (g *GitRunner) Clone(dir, remoteURL, credJSON, branch string) error {
+	return g.clone(dir, remoteURL, credJSON, branch, "--depth=1")
+}
+
+// CloneFull is Clone with the branch's whole history (no --depth), for the
+// history import. Only the one branch is fetched.
+func (g *GitRunner) CloneFull(dir, remoteURL, credJSON, branch string) error {
+	return g.clone(dir, remoteURL, credJSON, branch, "--single-branch")
+}
+
+// clone runs `git clone <depthArg>` of branch, falling back to the remote's
+// default branch the same way for both modes.
+func (g *GitRunner) clone(dir, remoteURL, credJSON, branch, depthArg string) error {
 	authedURL, applied := credentialedURLWithStatus(remoteURL, credJSON)
 	warnIfCredsUnusable(remoteURL, credJSON, applied)
 	timeout := g.cloneTimeout()
-	_, err := g.runNetwork("", timeout, "clone", "--depth=1", "--branch", branch, "--single-branch", authedURL, dir)
+	_, err := g.runNetwork("", timeout, "clone", depthArg, "--branch", branch, "--single-branch", authedURL, dir)
 	if err != nil {
 		if errors.Is(err, ErrGitAuthFailed) || errors.Is(err, ErrGitOpTimedOut) {
 			// Not worth a second attempt: a bad branch name wouldn't produce
@@ -376,7 +388,7 @@ func (g *GitRunner) Clone(dir, remoteURL, credJSON, branch string) error {
 			return err
 		}
 		firstErr := err
-		_, err = g.runNetwork("", timeout, "clone", "--depth=1", authedURL, dir)
+		_, err = g.runNetwork("", timeout, "clone", depthArg, authedURL, dir)
 		if err != nil {
 			return fmt.Errorf("clone with branch %q failed (%v); branchless clone also failed: %w", branch, firstErr, err)
 		}
