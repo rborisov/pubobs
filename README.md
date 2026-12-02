@@ -296,13 +296,21 @@ How it differs from a git-remote repository:
   strict-mode settings are hidden for native repos.)
 - **Linear versions.** Every sync that changes something becomes a numbered
   version (snapshot) with author, time and message. There are no branches and
-  no merges. Concurrent edits to the same note are detected by the server and
-  the plugin keeps your copy next to the note as a `*.pubobs-conflict` file
-  instead of overwriting anything.
+  no merges. Concurrent edits to the same note are detected by the server.
+  When a note changed both on your device and on the server, the plugin saves
+  the **server's** version next to the note as
+  `<name>.server-<version>.pubobs-conflict` and then publishes your local
+  version over it; the overwritten server version also stays in the repo's
+  history. Obsidian hides `.pubobs-conflict` files unless **Detect all file
+  extensions** is enabled (Settings → Files and links).
 - **Content store.** File contents are kept in the content store of the
   repo's storage destination: local disk under `PUBOBS_CONTENT_DIR`
   (`/data/content` in the container) or the `content/` prefix of the assigned
-  S3 destination. The storage destination of a native repo is fixed.
+  S3 destination. A new native repo uses **local disk** unless you assign it an
+  S3 destination. The destination can be set or changed only while the repo
+  has **no stored versions**; after the first version is written it is fixed.
+  So pick the S3 destination for a new native repo on its page **before its
+  first sync**.
 - **Encrypted at rest.** Content is encrypted with the server's asset
   encryption key before it is written (see "Back up the server key" below).
 
@@ -333,7 +341,8 @@ versions) and executable bits (all files
 become plain files).
 
 While the import runs the repository is **write-locked** (writes such as plugin
-sync are refused with a "busy" error for that time). The git remote is
+sync are refused with HTTP 503 "repo is migrating" for that time; the plugin
+shows "this repository is being migrated"). The git remote is
 **never modified or deleted** and remains your backup. Comment records are
 normalized into the native format during the import. After the import has been
 verified against the remote the repo is switched to native.
@@ -374,7 +383,9 @@ The per-repo endpoint is `POST /api/admin/repos/{id}/migrate-native` with
 - **Restore:** `POST /api/repos/{id}/restore` with `{"seq":N}` (whole repo) or
   `{"seq":N,"path":"note.md"}` (one file), editor role, writes that earlier
   state as a **new** version, so no history is lost. There is no restore button
-  in the UI yet.
+  in the UI yet. A restore changes the stored content only: notes that are not
+  in the restored version keep their entries and renders in the web reader
+  (they are not pruned in v1).
 
 ### Back up the server key and the database
 
@@ -411,7 +422,23 @@ durability and backups.
 - Run **one** PubObs server process per set of repos. Several processes
   against the same database and content store are unsupported (write coordination happens inside the process).
 - No branches or merges in native repos; no per-file executable bit.
-- Restore is API-only for now.
+- Restore is API-only for now, and does not prune reader entries for notes
+  missing from the restored version.
+
+### Known limitations
+
+- **Asset content types.** Public asset files are served with a content type
+  guessed from their extension, so an editor can publish an `.html` or `.svg`
+  asset that is then displayed from the app's origin. This is pre-existing
+  behavior, unchanged by native storage; only give the editor role to people
+  you trust.
+- **Single process only** (see above).
+- **Very large repositories.** Importing a git repo holds the whole head in
+  server memory, and the clone / `git cat-file` steps run under timeouts, so a
+  very large repo can fail to import.
+- **Backup download in the browser.** The **Download backup (.zip)** button
+  holds the whole zip in browser memory before saving it, which can fail for a
+  very large repo.
 
 ---
 
@@ -447,6 +474,10 @@ durability and backups.
 
 Download `main.js` and `manifest.json` from the [latest release](https://github.com/rborisov/pubobs/releases/latest) and copy them to `.obsidian/plugins/pubobs/` in your vault.
 
+Plugin **0.4.0** also works with backends that predate native storage, for
+git-remote repos: it sends the new per-file version fields only in a form
+older servers accept (deletions carry versions only for native repos).
+
 ### Data files
 
 Besides notes, PubObs syncs non-markdown files both ways — Obsidian Bases
@@ -461,11 +492,12 @@ Data files are stored in git alongside your notes but are never published:
 they get no note row, no encryption key and no rendered HTML, so they never
 appear in the reader or the notes list.
 
-On the **first** sync of a repo, a data file that already exists in your vault
-at the same path is replaced by the repo's copy. (This is long-standing note
-behavior applied to data files too: with no record of a previous sync there is
-nothing to tell a local edit apart from a stale leftover, so the repo wins.
-After that first sync, local edits you haven't pushed are never overwritten.)
+A note or data file that already exists in your vault at the same path as a
+repo file this vault has never synced (two devices created the same daily
+note, or plugin data was cleared) is never overwritten: identical content is
+adopted silently; otherwise the repo's copy is saved next to it as a
+`.pubobs-conflict` file and your local version is published. After a sync,
+local edits you haven't pushed are never overwritten either.
 
 Removing an extension from the setting stops files of that type being synced,
 and while it stays removed they are never deleted from the repo. It is not a
