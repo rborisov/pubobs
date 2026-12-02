@@ -106,12 +106,13 @@ func serveNoteView(w http.ResponseWriter, r *http.Request, deps *Deps, claims *a
 		writeError(w, http.StatusNotFound, "snapshot not found")
 		return
 	}
+	repo, _ := deps.Store.GetRepo(r.Context(), repoID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":             note.ID,
 		"path":           note.Path,
 		"html_content":   snap.HTMLContent,
 		"metadata_json":  snap.MetadataJSON,
-		"git_commit_sha": snap.GitCommitSHA,
+		"git_commit_sha": currentNoteVersion(r.Context(), deps, repo, notePath, snap),
 		"synced_at":      snap.SyncedAt,
 	})
 }
@@ -137,7 +138,8 @@ func serveListComments(w http.ResponseWriter, r *http.Request, deps *Deps, claim
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
-	raw, err := deps.Cache.ReadRawFile(repoID, gitcache.CommentsFilePath(notePath))
+	repo, _ := deps.Store.GetRepo(r.Context(), repoID)
+	raw, err := readCommentsRaw(r.Context(), deps, repo, repoID, notePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read comments failed")
 		return
@@ -146,7 +148,7 @@ func serveListComments(w http.ResponseWriter, r *http.Request, deps *Deps, claim
 	var currentSHA string
 	if note, _ := deps.Store.GetNote(r.Context(), repoID, notePath); note != nil {
 		if snap, _ := deps.Store.GetSnapshot(r.Context(), note.ID); snap != nil {
-			currentSHA = snap.GitCommitSHA
+			currentSHA = currentNoteVersion(r.Context(), deps, repo, notePath, snap)
 		}
 	}
 
@@ -193,15 +195,24 @@ func serveAddComment(w http.ResponseWriter, r *http.Request, deps *Deps, claims 
 		return
 	}
 
-	credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "cred decrypt failed")
-		return
-	}
-
 	user, err := deps.Store.GetUserByID(r.Context(), claims.UserID)
 	if err != nil || user == nil {
 		writeError(w, http.StatusInternalServerError, "user not found")
+		return
+	}
+
+	if repo.ContentBackend == contentBackendNative {
+		if err := appendNativeComment(r.Context(), deps, repoID, notePath, claims.UserID, user.Name, user.Email, body.Body, body.NoteCommitSHA); err != nil {
+			writeContentError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		return
+	}
+
+	credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cred decrypt failed")
 		return
 	}
 

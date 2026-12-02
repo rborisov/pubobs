@@ -282,7 +282,7 @@ func handlePubGetNote(deps *Deps) http.HandlerFunc {
 			"title":           noteTitle(notePath, snap),
 			"tags":            meta.Tags,
 			"frontmatter":     meta.Frontmatter,
-			"git_commit_sha":  snap.GitCommitSHA,
+			"git_commit_sha":  currentNoteVersion(r.Context(), deps, repo, notePath, snap),
 			"synced_at":       snap.SyncedAt.UTC().Format("2006-01-02T15:04:05Z"),
 			"backlinks":       bl,
 			"shared_publicly": note.SharedPublicly,
@@ -445,7 +445,8 @@ func emailLocalPart(email string) string {
 }
 
 func handlePubComments(w http.ResponseWriter, r *http.Request, deps *Deps, repoID, notePath string) {
-	raw, err := deps.Cache.ReadRawFile(repoID, gitcache.CommentsFilePath(notePath))
+	repo, _ := deps.Store.GetRepo(r.Context(), repoID)
+	raw, err := readCommentsRaw(r.Context(), deps, repo, repoID, notePath)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read comments failed")
 		return
@@ -454,7 +455,7 @@ func handlePubComments(w http.ResponseWriter, r *http.Request, deps *Deps, repoI
 	var currentSHA string
 	if note, _ := deps.Store.GetNote(r.Context(), repoID, notePath); note != nil {
 		if snap, _ := deps.Store.GetSnapshot(r.Context(), note.ID); snap != nil {
-			currentSHA = snap.GitCommitSHA
+			currentSHA = currentNoteVersion(r.Context(), deps, repo, notePath, snap)
 		}
 	}
 
@@ -661,6 +662,21 @@ func handlePubPostComment(deps *Deps) http.HandlerFunc {
 		}
 
 		name, email := resolveCommenter(r, deps, body.AuthorName)
+
+		if repo.ContentBackend == contentBackendNative {
+			authorID := "guest:" + name
+			if email != "" {
+				if claims, cerr := auth.VerifyAccessToken(deps.Config.SecretKey, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); cerr == nil {
+					authorID = claims.UserID
+				}
+			}
+			if err := appendNativeComment(r.Context(), deps, repoID, notePath, authorID, name, email, body.Body, body.NoteCommitSHA); err != nil {
+				writeContentError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
 
 		credJSON, err := decryptCreds(deps, repo.EncryptedCreds)
 		if err != nil {

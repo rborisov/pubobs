@@ -549,14 +549,7 @@ func (c *Cache) AppendComment(ctx context.Context, repo *model.Repo, cloneCredJS
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	block := FormatComment(authorName, authorEmail, body, noteCommitSHA, time.Now().UTC())
-
-	var content string
-	if len(existing) == 0 {
-		content = commentsFileHeader(notePath) + block
-	} else {
-		content = ensureParentLink(string(existing), notePath) + block
-	}
+	content := AppendCommentContent(string(existing), notePath, authorName, authorEmail, body, noteCommitSHA, time.Now().UTC())
 
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 		return err

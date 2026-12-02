@@ -26,6 +26,18 @@ func commentsFileHeader(notePath string) string {
 	return fmt.Sprintf("---\ntype: comments\nnote: %s\n---\n\nComments on %s\n\n", notePath, link)
 }
 
+// AppendCommentContent returns the comments file content after appending one
+// record to existing (the file's current content, "" when absent). It creates
+// the header for a new file and repairs the parent wikilink on an old one. It
+// is the pure core of Cache.AppendComment, shared with native-storage repos.
+func AppendCommentContent(existing, notePath, name, email, body, noteCommitSHA string, ts time.Time) string {
+	block := FormatComment(name, email, body, noteCommitSHA, ts)
+	if existing == "" {
+		return commentsFileHeader(notePath) + block
+	}
+	return ensureParentLink(existing, notePath) + block
+}
+
 // ensureParentLink inserts a "Comments on [[parent]]" line into an existing
 // comments file that predates the wikilink (so Obsidian surfaces the comments
 // file as a backlink on the note). Idempotent: a no-op if the link is already
