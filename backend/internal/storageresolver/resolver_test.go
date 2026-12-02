@@ -183,3 +183,32 @@ func TestResolver_deletedRepoIsAnErrorNotAPanic(t *testing.T) {
 	_, err = r.PlainAssetStoreFor(ctx, "gone")
 	require.Error(t, err)
 }
+
+// Content is a repo's only copy, so unlike renders and assets (re-creatable)
+// it must never silently fall back to local when the assigned destination is
+// missing from the resolver's map.
+func TestResolver_contentStoreFor_failsClosedOnMissingDestination(t *testing.T) {
+	d, err := db.Open(":memory:")
+	require.NoError(t, err)
+	defer d.Close()
+	st := store.New(d)
+	ctx := context.Background()
+	_, err = st.CreateRepo(ctx, "r1", "R1", "", "", "main")
+	require.NoError(t, err)
+	require.NoError(t, st.CreateStorageDestination(ctx, &model.StorageDestination{
+		ID: "gone", Name: "gone", S3Endpoint: "127.0.0.1:1", S3Bucket: "b", S3Region: "us-east-1",
+	}))
+	gone := "gone"
+	require.NoError(t, st.SetRepoStorageDestination(ctx, "r1", &gone))
+
+	r, err := storageresolver.New(st, t.TempDir(), t.TempDir(), t.TempDir(), newKey(t))
+	require.NoError(t, err)
+	storageresolver.DropDestinationForTest(r, "gone")
+
+	_, err = r.ContentStoreFor(ctx, "r1")
+	require.Error(t, err, "content must not fall back to local")
+
+	// Renders/assets keep the local fallback.
+	_, err = r.RenderStoreFor(ctx, "r1")
+	require.NoError(t, err)
+}

@@ -373,3 +373,35 @@ func TestAdminDeleteRepo_gitDeletableWhenContentStoreUnavailable(t *testing.T) {
 	repo, _ := deps.Store.GetRepo(ctx, "g1")
 	require.Nil(t, repo)
 }
+
+// A destination missing from the resolver's map (created after it was built,
+// or failed to build) fails content resolution closed: a native repo's reads
+// and delete error out instead of seeing an empty local store, while a git
+// repo stays deletable.
+func TestContentStore_unavailableDestinationFailsClosed(t *testing.T) {
+	deps := newNativeDeps(t)
+	ctx := context.Background()
+	deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
+	nativeCommit(t, deps, contentstore.Change{Path: "a.md", Content: []byte("# a")})
+	require.NoError(t, deps.Store.CreateStorageDestination(ctx, &model.StorageDestination{
+		ID: "late", Name: "late", S3Endpoint: "127.0.0.1:1", S3Bucket: "b", S3Region: "us-east-1",
+	}))
+	late := "late"
+	require.NoError(t, deps.Store.SetRepoStorageDestination(ctx, "r1", &late))
+	_, err := deps.Store.CreateRepo(ctx, "g1", "G", "https://x/g.git", "", "main")
+	require.NoError(t, err)
+	require.NoError(t, deps.Store.SetRepoStorageDestination(ctx, "g1", &late))
+
+	rr := nativeReq(t, deps, "u1", "GET", "/api/repos/r1/files", "")
+	require.GreaterOrEqual(t, rr.Code, 500, "native read must not see an empty local store: %s", rr.Body.String())
+
+	rr = adminDo(t, deps, "DELETE", "/api/admin/repos/r1", "")
+	require.Equal(t, http.StatusBadGateway, rr.Code, rr.Body.String())
+	repo, err := deps.Store.GetRepo(ctx, "r1")
+	require.NoError(t, err)
+	require.NotNil(t, repo, "native repo kept")
+	require.Equal(t, int64(1), snapshotHead(t, deps, "r1"))
+
+	rr = adminDo(t, deps, "DELETE", "/api/admin/repos/g1", "")
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+}

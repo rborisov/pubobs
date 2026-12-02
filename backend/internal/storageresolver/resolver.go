@@ -106,6 +106,13 @@ func (r *Resolver) Rebuild(ctx context.Context) error {
 }
 
 func (r *Resolver) setForRepo(ctx context.Context, repoID string) (storeSet, error) {
+	return r.setForRepoMode(ctx, repoID, false)
+}
+
+// setForRepoMode resolves a repo's store-set. With strict, an assigned
+// destination missing from the map is an error instead of the local
+// fallback.
+func (r *Resolver) setForRepoMode(ctx context.Context, repoID string, strict bool) (storeSet, error) {
 	repo, err := r.st.GetRepo(ctx, repoID)
 	if err != nil {
 		return storeSet{}, err
@@ -120,6 +127,9 @@ func (r *Resolver) setForRepo(ctx context.Context, repoID string) (storeSet, err
 	}
 	set, ok := r.byID[*repo.StorageDestinationID]
 	if !ok {
+		if strict {
+			return storeSet{}, fmt.Errorf("storageresolver: repo %q: storage destination %q is unavailable", repoID, *repo.StorageDestinationID)
+		}
 		// Assigned destination no longer exists in the map — fall back to
 		// local rather than fail hard; a Rebuild should reconcile this.
 		return r.local, nil
@@ -144,9 +154,12 @@ func (r *Resolver) AssetStoreFor(ctx context.Context, repoID string) (renderstor
 }
 
 // ContentStoreFor returns the encrypted store for the repo's snapshot
-// content (blobs and manifests), on the repo's destination or locally.
+// content (blobs and manifests), on the repo's destination or locally. It
+// fails closed: content is the repo's only copy (renders and assets can be
+// re-created), so an assigned destination missing from the map is an error,
+// never a silent fallback to local.
 func (r *Resolver) ContentStoreFor(ctx context.Context, repoID string) (renderstore.RenderStore, error) {
-	set, err := r.setForRepo(ctx, repoID)
+	set, err := r.setForRepoMode(ctx, repoID, true)
 	if err != nil {
 		return nil, err
 	}
