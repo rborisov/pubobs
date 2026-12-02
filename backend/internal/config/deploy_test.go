@@ -20,10 +20,11 @@ import (
 // `install.sh --reinstall`) — while still consuming real host disk the
 // whole time, exactly the kind of "where did my disk space go" mystery an
 // admin has no way to diagnose from inside the app. See docker-compose.yml
-// and install.sh for the actual fix; these tests just make sure the four
+// and install.sh for the actual fix; these tests just make sure the five
 // data subdirectories the config package hands out defaults for
-// (db/repos/renders/assets) always stay in lockstep across both files.
-const wantDataSubdirs = 4
+// (db/repos/renders/assets/content) always stay in lockstep across both
+// files. content holds native repos' snapshot content (their only copy).
+const wantDataSubdirs = 5
 
 func TestDockerCompose_mountsAllDataSubdirs(t *testing.T) {
 	raw, err := os.ReadFile("../../docker-compose.yml")
@@ -35,10 +36,11 @@ func TestDockerCompose_mountsAllDataSubdirs(t *testing.T) {
 		"./data/repos:/data/repos",
 		"./data/renders:/data/renders",
 		"./data/assets:/data/assets",
+		"./data/content:/data/content",
 	} {
 		require.Containsf(t, content, mount, "docker-compose.yml is missing bind mount %q — data written there would silently live only in the container's writable layer", mount)
 	}
-	require.Equal(t, wantDataSubdirs, strings.Count(content, "./data/"), "docker-compose.yml should bind-mount exactly the db/repos/renders/assets subdirectories — update wantDataSubdirs if a new persisted subdirectory is intentionally added")
+	require.Equal(t, wantDataSubdirs, strings.Count(content, "./data/"), "docker-compose.yml should bind-mount exactly the db/repos/renders/assets/content subdirectories — update wantDataSubdirs if a new persisted subdirectory is intentionally added")
 }
 
 func TestInstallScript_createsAllDataSubdirs(t *testing.T) {
@@ -55,7 +57,7 @@ func TestInstallScript_createsAllDataSubdirs(t *testing.T) {
 		require.Greaterf(t, mkdirIdx, -1, "%s has no mkdir -p call", fn)
 		lineEnd := strings.Index(body[mkdirIdx:], "\n")
 		mkdirLine := body[mkdirIdx : mkdirIdx+lineEnd]
-		for _, dir := range []string{"data/db", "data/repos", "data/renders", "data/assets"} {
+		for _, dir := range []string{"data/db", "data/repos", "data/renders", "data/assets", "data/content"} {
 			require.Containsf(t, mkdirLine, dir, "%s's mkdir -p call is missing %q", fn, dir)
 		}
 	}
