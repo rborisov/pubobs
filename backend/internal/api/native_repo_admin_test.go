@@ -272,14 +272,8 @@ func TestAdminDeleteRepo_gitAlsoClearsContentStore(t *testing.T) {
 	require.Nil(t, deps.Cache)
 	ctx := context.Background()
 	deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
-	calls := 0
-	fail := true
 	resolver := newTestResolver(t, deps)
 	deps.Content = func(ctx context.Context, repoID string) (*contentstore.Store, error) {
-		calls++
-		if fail {
-			return nil, errors.New("content store down")
-		}
 		blobs, err := resolver.ContentStoreFor(ctx, repoID)
 		if err != nil {
 			return nil, err
@@ -288,16 +282,39 @@ func TestAdminDeleteRepo_gitAlsoClearsContentStore(t *testing.T) {
 	}
 	_, err := deps.Store.CreateRepo(ctx, "g1", "G", "https://x/g.git", "", "main")
 	require.NoError(t, err)
+	cs, err := deps.Content(ctx, "g1")
+	require.NoError(t, err)
+	_, err = cs.Commit(ctx, "g1", []contentstore.Change{{Path: "a.md", Content: []byte("leftover")}}, "u1", "crashed import", false)
+	require.NoError(t, err)
+	blobs, err := resolver.ContentStoreFor(ctx, "g1")
+	require.NoError(t, err)
 
 	rr := adminDo(t, deps, "DELETE", "/api/admin/repos/g1", "")
-	require.Equal(t, http.StatusBadGateway, rr.Code, rr.Body.String())
-	repo, _ := deps.Store.GetRepo(ctx, "g1")
-	require.NotNil(t, repo, "rows stay when content deletion fails")
-
-	fail = false
-	rr = adminDo(t, deps, "DELETE", "/api/admin/repos/g1", "")
 	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
-	require.Equal(t, 2, calls)
-	repo, _ = deps.Store.GetRepo(ctx, "g1")
+	repo, _ := deps.Store.GetRepo(ctx, "g1")
+	require.Nil(t, repo)
+	h, err := deps.Store.SnapshotHead(ctx, "g1")
+	require.NoError(t, err)
+	require.Equal(t, int64(0), h)
+	m, err := blobs.Read("g1", "snapshots/1.json")
+	require.NoError(t, err)
+	require.Nil(t, m, "import leftovers of a git repo are deleted with it")
+}
+
+// A git repo whose storage destination cannot be resolved (unavailable or
+// misconfigured) is still deletable: it can hold at most import leftovers.
+func TestAdminDeleteRepo_gitDeletableWhenContentStoreUnavailable(t *testing.T) {
+	deps := newTestDeps(t)
+	ctx := context.Background()
+	deps.Store.UpsertUser(ctx, "admin1", "admin@x.com", "Admin")
+	deps.Content = func(context.Context, string) (*contentstore.Store, error) {
+		return nil, errors.New("content store down")
+	}
+	_, err := deps.Store.CreateRepo(ctx, "g1", "G", "https://x/g.git", "", "main")
+	require.NoError(t, err)
+
+	rr := adminDo(t, deps, "DELETE", "/api/admin/repos/g1", "")
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	repo, _ := deps.Store.GetRepo(ctx, "g1")
 	require.Nil(t, repo)
 }

@@ -164,3 +164,22 @@ func TestResolver_contentStoreFor_localAndDestination(t *testing.T) {
 	// Local content store is distinct from the destination's.
 	require.NotSame(t, storageresolver.ContentPlainForDestination(r, nil), storageresolver.ContentPlainForDestination(r, &destID))
 }
+
+func TestResolver_deletedRepoIsAnErrorNotAPanic(t *testing.T) {
+	d, err := db.Open(":memory:")
+	require.NoError(t, err)
+	defer d.Close()
+	st := store.New(d)
+	r, err := storageresolver.New(st, t.TempDir(), t.TempDir(), t.TempDir(), newKey(t))
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = r.ContentStoreFor(ctx, "gone")
+	require.ErrorContains(t, err, "gone")
+	_, err = r.RenderStoreFor(ctx, "gone")
+	require.Error(t, err)
+	_, err = r.AssetStoreFor(ctx, "gone")
+	require.Error(t, err)
+	_, err = r.PlainAssetStoreFor(ctx, "gone")
+	require.Error(t, err)
+}

@@ -256,16 +256,23 @@ func handleAdminDeleteRepo(deps *Deps) http.HandlerFunc {
 		// Native content goes regardless of backend: a git repo can hold
 		// leftovers of a failed or crashed import. Without a content store
 		// configured a git repo cannot have any. Content first: on failure
-		// keep every DB row so the delete can be retried.
+		// keep every DB row so the delete can be retried. A git repo whose
+		// content store cannot be resolved (destination unavailable or
+		// misconfigured) is still deleted: it can only hold import
+		// leftovers, and its content lives in git.
 		if deps.Content != nil || repo.ContentBackend == contentBackendNative {
 			cs, cerr := nativeContent(r.Context(), deps, id)
-			if cerr == nil {
-				cerr = cs.DeleteRepo(r.Context(), id)
-			}
-			if cerr != nil {
-				log.Printf("[pubobs] delete native content for %s: %v", id, cerr)
-				writeError(w, http.StatusBadGateway, "delete repo content failed")
-				return
+			if cerr != nil && repo.ContentBackend != contentBackendNative {
+				log.Printf("[pubobs] delete git repo %s: content store unavailable, skipping import leftovers: %v", id, cerr)
+			} else {
+				if cerr == nil {
+					cerr = cs.DeleteRepo(r.Context(), id)
+				}
+				if cerr != nil {
+					log.Printf("[pubobs] delete native content for %s: %v", id, cerr)
+					writeError(w, http.StatusBadGateway, "delete repo content failed")
+					return
+				}
 			}
 			if err := deps.Store.DeleteRepoSnapshots(r.Context(), id); err != nil {
 				writeError(w, http.StatusInternalServerError, "delete repo failed")

@@ -110,6 +110,9 @@ func (r *Resolver) setForRepo(ctx context.Context, repoID string) (storeSet, err
 	if err != nil {
 		return storeSet{}, err
 	}
+	if repo == nil {
+		return storeSet{}, fmt.Errorf("storageresolver: repo %q not found", repoID)
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if repo.StorageDestinationID == nil {
