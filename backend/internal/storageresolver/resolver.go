@@ -16,31 +16,36 @@ type storeSet struct {
 	render     renderstore.RenderStore
 	assetPlain renderstore.RenderStore
 	asset      renderstore.RenderStore
+	// content is the EncryptingStore for contentstore blobs/manifests
+	// (key prefix "content/"; its own local dir, not the render/asset dirs).
+	content renderstore.RenderStore
 }
 
 // Resolver returns the right render/asset store for a repo based on its
 // assigned storage destination (nil = local). It rebuilds its per-destination
 // map on demand when destinations change — no process restart.
 type Resolver struct {
-	st             *store.Store
-	localRenderDir string
-	localAssetDir  string
-	assetKey       []byte
+	st              *store.Store
+	localRenderDir  string
+	localAssetDir   string
+	localContentDir string
+	assetKey        []byte
 
 	mu    sync.RWMutex
 	local storeSet
 	byID  map[string]storeSet // destination id → store-set
 }
 
-func New(st *store.Store, localRenderDir, localAssetDir string, assetKey []byte) (*Resolver, error) {
+func New(st *store.Store, localRenderDir, localAssetDir, localContentDir string, assetKey []byte) (*Resolver, error) {
 	if len(assetKey) != 32 {
 		return nil, fmt.Errorf("asset key must be 32 bytes")
 	}
 	r := &Resolver{
-		st:             st,
-		localRenderDir: localRenderDir,
-		localAssetDir:  localAssetDir,
-		assetKey:       assetKey,
+		st:              st,
+		localRenderDir:  localRenderDir,
+		localAssetDir:   localAssetDir,
+		localContentDir: localContentDir,
+		assetKey:        assetKey,
 	}
 	local, err := r.buildSet("local", "", "", "", "", "", false)
 	if err != nil {
@@ -68,7 +73,15 @@ func (r *Resolver) buildSet(storeType, endpoint, bucket, accessKey, secretKey, r
 	if err != nil {
 		return storeSet{}, err
 	}
-	return storeSet{render: render, assetPlain: assetPlain, asset: asset}, nil
+	contentPlain, err := renderstore.New(storeType, r.localContentDir, endpoint, bucket, accessKey, secretKey, region, useSSL, "content/")
+	if err != nil {
+		return storeSet{}, err
+	}
+	content, err := renderstore.NewEncryptingStore(contentPlain, r.assetKey)
+	if err != nil {
+		return storeSet{}, err
+	}
+	return storeSet{render: render, assetPlain: assetPlain, asset: asset, content: content}, nil
 }
 
 // Rebuild re-reads all destinations from the DB and rebuilds the per-id map.
@@ -124,6 +137,16 @@ func (r *Resolver) AssetStoreFor(ctx context.Context, repoID string) (renderstor
 		return nil, err
 	}
 	return set.asset, nil
+}
+
+// ContentStoreFor returns the encrypted store for the repo's snapshot
+// content (blobs and manifests), on the repo's destination or locally.
+func (r *Resolver) ContentStoreFor(ctx context.Context, repoID string) (renderstore.RenderStore, error) {
+	set, err := r.setForRepo(ctx, repoID)
+	if err != nil {
+		return nil, err
+	}
+	return set.content, nil
 }
 
 func (r *Resolver) PlainAssetStoreFor(ctx context.Context, repoID string) (renderstore.RenderStore, error) {

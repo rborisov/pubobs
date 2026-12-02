@@ -19,6 +19,10 @@ import (
 // does not exist.
 var ErrNotFound = errors.New("contentstore: not found")
 
+// ErrContention is returned (wrapped) when Commit lost the seq race
+// maxCASAttempts times in a row.
+var ErrContention = errors.New("contentstore: too much contention")
+
 // maxCASAttempts bounds how often Commit retries after losing the seq race.
 const maxCASAttempts = 5
 
@@ -72,7 +76,9 @@ func WithAuthorName(name string) CommitOption { return func(o *commitOpts) { o.a
 // Store is the snapshot store for repo content: content-addressed blobs and
 // immutable manifests in a RenderStore, with the head tracked in the index.
 //
-// Commits to one repo are serialised in-process. That lock is what makes
+// Commits to one repo are serialised in-process, across every Store
+// instance (the lock registry is package-global, so building a Store per
+// call is safe). That lock is what makes
 // the manifest write safe: snapshots/<seq>.json has no conditional put, so
 // two writers racing for the same seq could otherwise overwrite each
 // other's manifest before the index row decides the winner. The
@@ -82,25 +88,38 @@ type Store struct {
 	io  blobIO
 	idx SnapshotIndex
 
+	locks *lockSet
+}
+
+// lockSet is a registry of per-repo commit locks.
+type lockSet struct {
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 }
 
-// New returns a Store writing through blobs (normally an EncryptingStore).
-func New(blobs renderstore.RenderStore, idx SnapshotIndex) *Store {
-	return &Store{io: blobIO{rs: blobs}, idx: idx, locks: map[string]*sync.Mutex{}}
-}
+func newLockSet() *lockSet { return &lockSet{locks: map[string]*sync.Mutex{}} }
 
-func (s *Store) repoLock(repoID string) *sync.Mutex {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l, ok := s.locks[repoID]
+func (ls *lockSet) get(repoID string) *sync.Mutex {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	l, ok := ls.locks[repoID]
 	if !ok {
 		l = &sync.Mutex{}
-		s.locks[repoID] = l
+		ls.locks[repoID] = l
 	}
 	return l
 }
+
+// globalLocks is shared by every Store so that two instances over the same
+// repo cannot interleave commits.
+var globalLocks = newLockSet()
+
+// New returns a Store writing through blobs (normally an EncryptingStore).
+func New(blobs renderstore.RenderStore, idx SnapshotIndex) *Store {
+	return &Store{io: blobIO{rs: blobs}, idx: idx, locks: globalLocks}
+}
+
+func (s *Store) repoLock(repoID string) *sync.Mutex { return s.locks.get(repoID) }
 
 // commitReq is a commit expressed as a function of the head it applies to,
 // so it can be re-evaluated against a fresh head after a lost CAS.
@@ -127,7 +146,9 @@ type commitReq struct {
 // current head seq is returned and no snapshot is created.
 //
 // Blobs are written first, then the manifest, and the index row last, so a
-// failure at any step leaves the previous head intact.
+// failure at any step leaves the previous head intact. Orphan blobs may
+// remain after a failure, or when a retry (only possible with a writer in
+// another process) finds a conflict after blobs were already uploaded.
 func (s *Store) Commit(ctx context.Context, repoID string, changes []Change, author, message string, checkBaseVer bool, opts ...CommitOption) (int64, error) {
 	type prepared struct {
 		Change
@@ -279,13 +300,19 @@ func (s *Store) commit(ctx context.Context, repoID string, req commitReq) (int64
 		}
 		return seq, nil
 	}
-	return 0, fmt.Errorf("contentstore: commit to %s lost the head race %d times", repoID, maxCASAttempts)
+	return 0, fmt.Errorf("%w: commit to %s lost the head race %d times", ErrContention, repoID, maxCASAttempts)
 }
 
 // writeNewManifest writes m for a seq the caller believes is uncommitted.
 // If a different manifest is already there, the index decides: if the seq
 // is now committed another writer won (retry=true); otherwise the existing
 // manifest is an orphan from a failed commit and is replaced.
+//
+// The orphan-replace path is unsafe across processes: two processes can
+// both see the orphan and overwrite each other's manifest before the index
+// row decides the winner. Making it safe would need a conditional put or a
+// nonce-bearing manifest key. Until then, running more than one server
+// process against one repo is unsupported.
 func (s *Store) writeNewManifest(ctx context.Context, repoID string, m *Manifest) (retry bool, err error) {
 	err = s.io.putManifest(repoID, m)
 	if err == nil {

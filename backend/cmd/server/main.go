@@ -14,6 +14,7 @@ import (
 	"github.com/pubobs/backend/internal/api"
 	"github.com/pubobs/backend/internal/auth"
 	"github.com/pubobs/backend/internal/config"
+	"github.com/pubobs/backend/internal/contentstore"
 	"github.com/pubobs/backend/internal/db"
 	"github.com/pubobs/backend/internal/gitcache"
 	"github.com/pubobs/backend/internal/jobs"
@@ -77,7 +78,7 @@ func main() {
 	if err := convertLegacyStorageSettings(ctx, appStore, storageSettings); err != nil {
 		log.Fatalf("convert legacy storage settings: %v", err)
 	}
-	resolver, err := storageresolver.New(appStore, cfg.RenderDir, cfg.AssetDir, assetKeyBytes)
+	resolver, err := storageresolver.New(appStore, cfg.RenderDir, cfg.AssetDir, cfg.ContentDir, assetKeyBytes)
 	if err != nil {
 		log.Fatalf("storage resolver: %v", err)
 	}
@@ -93,7 +94,14 @@ func main() {
 		OIDCProviders: providers,
 		Config:        cfg,
 		Resolver:      resolver,
-		Update:        api.NewUpdateManager(cfg),
+		Content: func(ctx context.Context, repoID string) (*contentstore.Store, error) {
+			blobs, err := resolver.ContentStoreFor(ctx, repoID)
+			if err != nil {
+				return nil, err
+			}
+			return contentstore.New(blobs, appStore), nil
+		},
+		Update: api.NewUpdateManager(cfg),
 	}
 
 	jobs.StartEvictionJob(ctx, deps.Store, deps.Cache, cfg)

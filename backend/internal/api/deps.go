@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
+
 	"github.com/pubobs/backend/internal/auth"
 	"github.com/pubobs/backend/internal/config"
+	"github.com/pubobs/backend/internal/contentstore"
 	"github.com/pubobs/backend/internal/gitcache"
 	"github.com/pubobs/backend/internal/storageresolver"
 	"github.com/pubobs/backend/internal/store"
@@ -16,6 +19,10 @@ type Deps struct {
 	OIDCProviders []*auth.NamedProvider
 	Config        *config.Config
 	Resolver      *storageresolver.Resolver
+	// Content returns the snapshot content store for a repo. Building a
+	// Store per call is cheap: its commit locks are package-global. Nil in
+	// tests that do not exercise content storage.
+	Content func(ctx context.Context, repoID string) (*contentstore.Store, error)
 	// Update is nil in most existing tests (they construct Deps directly
 	// without it); router.go and update.go guard every access accordingly.
 	Update *UpdateManager

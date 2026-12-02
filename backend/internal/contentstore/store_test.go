@@ -144,6 +144,14 @@ func newEnv(t *testing.T) *testEnv {
 
 var ctx = context.Background()
 
+// newOtherProcess returns a Store that does not share the in-process commit
+// locks, simulating a writer in another process.
+func newOtherProcess(blobs renderstore.RenderStore, idx SnapshotIndex) *Store {
+	s := New(blobs, idx)
+	s.locks = newLockSet()
+	return s
+}
+
 func mustCommit(t *testing.T, s *Store, changes []Change) int64 {
 	t.Helper()
 	seq, err := s.Commit(ctx, "r1", changes, "u1", "msg", true)
@@ -410,7 +418,7 @@ func TestCommit_samePathRaceExactlyOneWins(t *testing.T) {
 // We must retry against the fresh head, re-checking only our paths.
 func TestCommit_retriesOnSeqTaken(t *testing.T) {
 	e := newEnv(t)
-	other := New(e.fs, e.idx)
+	other := newOtherProcess(e.fs, e.idx)
 	mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("a")}, {Path: "b.md", Content: []byte("b")}})
 	var once sync.Once
 	e.idx.beforeAppend = func(row model.SnapshotRow) {
@@ -451,7 +459,7 @@ func TestCommit_retriesOnSeqTaken(t *testing.T) {
 // committed manifest, and must retry on top of it.
 func TestCommit_neverOverwritesCommittedManifest(t *testing.T) {
 	e := newEnv(t)
-	other := New(e.fs, e.idx)
+	other := newOtherProcess(e.fs, e.idx)
 	mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("a")}, {Path: "b.md", Content: []byte("b")}})
 	var fired atomic.Bool
 	e.idx.afterHead = func() {
@@ -488,7 +496,7 @@ func TestCommit_neverOverwritesCommittedManifest(t *testing.T) {
 
 func TestCommit_retryDetectsConflictOnSamePath(t *testing.T) {
 	e := newEnv(t)
-	other := New(e.fs, e.idx)
+	other := newOtherProcess(e.fs, e.idx)
 	mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("a")}})
 	base := GitBlobSHA([]byte("a"))
 	var once sync.Once
@@ -789,5 +797,63 @@ func TestDeleteRepo_removesBlobsAndManifests(t *testing.T) {
 	// idempotent
 	if err := e.s.DeleteRepo(ctx, "r1"); err != nil {
 		t.Fatalf("second delete: %v", err)
+	}
+}
+
+func TestCommit_lockSharedAcrossStoreInstances(t *testing.T) {
+	for round := 0; round < 20; round++ {
+		e := newEnv(t)
+		mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("base")}})
+		base := GitBlobSHA([]byte("base"))
+		stores := []*Store{e.s, New(e.fs, e.idx)}
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		start := make(chan struct{})
+		for i := range stores {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				_, errs[i] = stores[i].Commit(ctx, "r1", []Change{
+					{Path: "a.md", Content: []byte{byte('x' + i)}, BaseVer: base},
+				}, "u", "m", true)
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		var nils, conflicts int
+		var ce *ConflictError
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				nils++
+			case errors.As(err, &ce):
+				conflicts++
+			default:
+				t.Fatalf("unexpected error: %v", err)
+			}
+		}
+		if nils != 1 || conflicts != 1 {
+			t.Fatalf("round %d: nils=%d conflicts=%d", round, nils, conflicts)
+		}
+	}
+}
+
+func TestCommit_errContentionAfterRepeatedLostRaces(t *testing.T) {
+	e := newEnv(t)
+	other := newOtherProcess(e.fs, e.idx)
+	n := 0
+	e.idx.beforeAppend = func(row model.SnapshotRow) {
+		if row.AuthorUserID != "me" {
+			return
+		}
+		n++
+		if _, err := other.Commit(ctx, "r1", []Change{{Path: "o.md", Content: []byte{byte(n)}}}, "them", "t", false); err != nil {
+			t.Errorf("competing commit: %v", err)
+		}
+	}
+	_, err := e.s.Commit(ctx, "r1", []Change{{Path: "a.md", Content: []byte("a")}}, "me", "mine", true)
+	if !errors.Is(err, ErrContention) {
+		t.Fatalf("err = %v, want ErrContention", err)
 	}
 }

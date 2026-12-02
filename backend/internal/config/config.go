@@ -37,6 +37,7 @@ type Config struct {
 	RenderStoreType    string // "local" (default) or "s3" — bootstrap default only, see storage_settings table
 	RenderDir          string // base dir for local render-blob store
 	AssetDir           string // base dir for local asset store
+	ContentDir         string // base dir for local snapshot content store
 	S3Endpoint         string
 	S3Bucket           string
 	S3AccessKey        string
@@ -72,13 +73,16 @@ func Load() (*Config, error) {
 
 	defaultRenderDir := filepath.Join(home, ".pubobs", "renders")
 	defaultAssetDir := filepath.Join(home, ".pubobs", "assets")
+	defaultContentDir := filepath.Join(home, ".pubobs", "content")
 	if _, err := os.Stat("/data"); err == nil {
 		defaultRenderDir = "/data/renders"
 		defaultAssetDir = "/data/assets"
+		defaultContentDir = "/data/content"
 	}
 	cfg.RenderStoreType = getEnv("PUBOBS_RENDER_STORE", "local")
 	cfg.RenderDir = getEnv("PUBOBS_RENDER_DIR", defaultRenderDir)
 	cfg.AssetDir = getEnv("PUBOBS_ASSET_DIR", defaultAssetDir)
+	cfg.ContentDir = getEnv("PUBOBS_CONTENT_DIR", defaultContentDir)
 	cfg.S3Endpoint = getEnv("PUBOBS_S3_ENDPOINT", "")
 	cfg.S3Bucket = getEnv("PUBOBS_S3_BUCKET", "")
 	cfg.S3AccessKey = getEnv("PUBOBS_S3_ACCESS_KEY", "")

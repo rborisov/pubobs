@@ -26,7 +26,7 @@ func newTestResolver(t *testing.T, deps *api.Deps) *storageresolver.Resolver {
 	for i := range key {
 		key[i] = byte(i + 1)
 	}
-	r, err := storageresolver.New(deps.Store, t.TempDir(), t.TempDir(), key)
+	r, err := storageresolver.New(deps.Store, t.TempDir(), t.TempDir(), t.TempDir(), key)
 	require.NoError(t, err)
 	return r
 }
