@@ -57,10 +57,10 @@ func shortSHA(sha string) string {
 // is already written. Otherwise (history rewritten, or the old head fell out
 // of the cap) it appends one snapshot holding the new head's tree, authored
 // as the new head commit. Either way the head is verified exactly as before.
-func importHistory(ctx context.Context, deps *Deps, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON string, maxCommits int, startHead int64) (ImportResult, error) {
+func importHistory(ctx context.Context, run importRun, maxCommits int) (ImportResult, error) {
 	stats := &importHistoryStats{seen: map[string]bool{}}
-	res, err := runImportAttempts(ctx, deps, g, repo, credJSON, startHead, func(attempt int, prevHead string) (string, string, int, error) {
-		return importHistoryAttempt(ctx, g, cs, repo, credJSON, maxCommits, attempt, prevHead, stats)
+	res, err := run.attempts(ctx, func(attempt int, prevHead string) (importAttemptOut, error) {
+		return importHistoryAttempt(ctx, run.g, run.cs, run.repo, run.credJSON, maxCommits, attempt, prevHead, stats)
 	})
 	if err != nil {
 		return ImportResult{}, err
@@ -71,21 +71,24 @@ func importHistory(ctx context.Context, deps *Deps, g *gitcache.GitRunner, cs *c
 	return res, nil
 }
 
-func importHistoryAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON string, maxCommits, attempt int, prevHead string, stats *importHistoryStats) (headSHA, branch string, files int, err error) {
+func importHistoryAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON string, maxCommits, attempt int, prevHead string, stats *importHistoryStats) (importAttemptOut, error) {
+	fail := func(err error) (importAttemptOut, error) { return importAttemptOut{}, err }
 	tmp, dir, err := newImportClone()
 	if err != nil {
-		return "", "", 0, err
+		return fail(err)
 	}
 	defer os.RemoveAll(tmp)
 
 	if err := g.CloneFull(dir, repo.RemoteURL, credJSON, repo.DefaultBranch); err != nil {
-		return "", "", 0, importGitError("clone", err)
+		return fail(importGitError("clone", err))
 	}
-	if headSHA, err = g.RevParseHEAD(dir); err != nil {
-		return "", "", 0, fmt.Errorf("%w: the remote has no commits to import", errImportUnsupported)
+	headSHA, err := g.RevParseHEAD(dir)
+	if err != nil {
+		return fail(fmt.Errorf("%w: the remote has no commits to import", errImportUnsupported))
 	}
-	if branch, err = g.CurrentBranch(dir); err != nil {
-		return "", "", 0, importGitError("read cloned branch", err)
+	branch, err := g.CurrentBranch(dir)
+	if err != nil {
+		return fail(importGitError("read cloned branch", err))
 	}
 	if branch != repo.DefaultBranch {
 		log.Printf("[pubobs] import %s: cloned branch %q, not the configured default branch %q (Clone fell back to the remote's default)", repo.ID, branch, repo.DefaultBranch)
@@ -94,17 +97,17 @@ func importHistoryAttempt(ctx context.Context, g *gitcache.GitRunner, cs *conten
 	// anything is written.
 	headEntries, err := g.LsTree(dir, headSHA)
 	if err != nil {
-		return "", "", 0, importGitError("list files", err)
+		return fail(importGitError("list files", err))
 	}
 	if err := checkImportEntries(headEntries); err != nil {
-		return "", "", 0, err
+		return fail(err)
 	}
 	commits, err := g.FirstParentLog(dir, headSHA, maxCommits)
 	if err != nil {
-		return "", "", 0, importGitError("list commits", err)
+		return fail(importGitError("list commits", err))
 	}
 	if len(commits) == 0 || commits[len(commits)-1].SHA != headSHA {
-		return "", "", 0, fmt.Errorf("%w: commit list does not end at the head %s", errImportVerify, headSHA)
+		return fail(fmt.Errorf("%w: commit list does not end at the head %s", errImportVerify, headSHA))
 	}
 	if prevHead != "" {
 		idx := -1
@@ -127,7 +130,7 @@ func importHistoryAttempt(ctx context.Context, g *gitcache.GitRunner, cs *conten
 	// carries its full tree (and deletes anything else already there).
 	head, err := cs.Head(ctx, repo.ID)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("read native head: %w", err)
+		return fail(fmt.Errorf("read native head: %w", err))
 	}
 	prev := make(map[string]string, len(head.Files))
 	for _, f := range head.Files {
@@ -135,13 +138,13 @@ func importHistoryAttempt(ctx context.Context, g *gitcache.GitRunner, cs *conten
 	}
 	for _, c := range commits {
 		if err := ctx.Err(); err != nil {
-			return "", "", 0, err
+			return fail(err)
 		}
 		entries := headEntries
 		if c.SHA != headSHA {
 			all, err := g.LsTree(dir, c.SHA)
 			if err != nil {
-				return "", "", 0, importGitError("list files of "+shortSHA(c.SHA), err)
+				return fail(importGitError("list files of "+shortSHA(c.SHA), err))
 			}
 			entries = all[:0]
 			for _, e := range all {
@@ -154,16 +157,59 @@ func importHistoryAttempt(ctx context.Context, g *gitcache.GitRunner, cs *conten
 		}
 		stats.commits++
 		if prev, err = replayImportCommit(ctx, g, cs, repo.ID, dir, c, prev, entries); err != nil {
-			return "", "", 0, err
+			return fail(err)
 		}
 	}
 	if importAfterCommitHook != nil {
 		importAfterCommitHook(attempt)
 	}
 	if err := verifyImportedHead(ctx, cs, repo.ID, headEntries); err != nil {
-		return "", "", 0, err
+		return fail(err)
 	}
-	return headSHA, branch, len(headEntries), nil
+	normalized, err := historyNormalizedComments(g, dir, headEntries)
+	if err != nil {
+		return fail(err)
+	}
+	return importAttemptOut{headSHA: headSHA, branch: branch, entries: headEntries, normalized: normalized}, nil
+}
+
+// historyNormalizedComments rewrites each record of the head's comments files
+// to the blob SHA its note had at the recorded commit, read from the full
+// clone in dir. A record whose commit is not in the clone, or whose note is
+// absent at that commit, gets "" (unknown: never shown as outdated).
+func historyNormalizedComments(g *gitcache.GitRunner, dir string, entries []gitcache.TreeEntry) (map[string][]byte, error) {
+	var shas []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Path, commentsSuffix) {
+			shas = append(shas, e.SHA)
+		}
+	}
+	if len(shas) == 0 {
+		return nil, nil
+	}
+	blobs, err := g.ReadBlobs(dir, shas)
+	if err != nil {
+		return nil, importGitError("read comment files", err)
+	}
+	var queries []gitcache.PathAt
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Path, commentsSuffix) {
+			continue
+		}
+		notePath := commentsNotePath(e.Path)
+		for _, c := range gitcache.ParseComments(string(blobs[e.SHA])) {
+			if c.NoteCommitSHA != "" {
+				queries = append(queries, gitcache.PathAt{Commit: c.NoteCommitSHA, Path: notePath})
+			}
+		}
+	}
+	resolved, err := g.PathBlobsAt(dir, queries)
+	if err != nil {
+		return nil, importGitError("resolve comment note versions", err)
+	}
+	return normalizedComments(entries, blobs, func(notePath, sha string) string {
+		return resolved[gitcache.PathAt{Commit: sha, Path: notePath}]
+	}), nil
 }
 
 // replayImportCommit writes commit c's tree (entries) as one snapshot, given

@@ -45,6 +45,10 @@ type ImportResult struct {
 	Files     int    // files in the imported head
 	HeadSHA   string // remote commit the native head was verified against
 
+	// CommentFilesNormalized counts the *-comments.md files whose records'
+	// note_commit_sha was rewritten after the import (see normalizeComments).
+	CommentFilesNormalized int
+
 	// History mode only.
 	HistoryCommits        int      // first-parent commits replayed (including no-op ones)
 	SkippedHistoryEntries []string // "<short-sha>:<path>" examples, at most importSkippedExamples
@@ -153,13 +157,16 @@ func importToNative(ctx context.Context, deps *Deps, repoID string, opts ImportO
 	if deps.Cache != nil {
 		g = deps.Cache.Runner()
 	}
+	// The head-only snapshot and the comment normalization snapshot (both
+	// modes) are authored by the repo owner, else the acting user.
+	author, authorName := importAuthor(ctx, deps, repo, opts.Actor)
+	run := importRun{deps: deps, g: g, cs: cs, repo: repo, credJSON: credJSON, startHead: startHead, author: author, authorName: authorName}
 	var res ImportResult
 	if opts.History {
-		res, err = importHistory(ctx, deps, g, cs, repo, credJSON, opts.MaxCommits, startHead)
+		res, err = importHistory(ctx, run, opts.MaxCommits)
 	} else {
-		author, authorName := importAuthor(ctx, deps, repo, opts.Actor)
 		message := importMessagePrefix + gitcache.Redact(repo.RemoteURL)
-		res, err = runImportAttempts(ctx, deps, g, repo, credJSON, startHead, func(attempt int, _ string) (string, string, int, error) {
+		res, err = run.attempts(ctx, func(attempt int, _ string) (importAttemptOut, error) {
 			return importHeadAttempt(ctx, g, cs, repo, credJSON, author, authorName, message, attempt)
 		})
 	}
@@ -228,37 +235,68 @@ func discardImportContent(ctx context.Context, deps *Deps, cs *contentstore.Stor
 	return deps.Store.DeleteRepoSnapshots(ctx, repoID)
 }
 
-// importAttemptFunc runs one import attempt against a fresh clone and returns
-// the commit it imported. prevHead is the head the previous attempt imported
-// ("" on the first attempt).
-type importAttemptFunc func(attempt int, prevHead string) (headSHA, branch string, files int, err error)
+// importRun is what one import's attempts share.
+type importRun struct {
+	deps       *Deps
+	g          *gitcache.GitRunner
+	cs         *contentstore.Store
+	repo       *model.Repo
+	credJSON   string
+	startHead  int64
+	author     string // index author of the comment normalization snapshot
+	authorName string
+}
 
-// runImportAttempts runs an attempt, re-checks the remote branch, re-runs
-// once if it moved meanwhile, and returns once the native head matches the
-// remote head.
-func runImportAttempts(ctx context.Context, deps *Deps, g *gitcache.GitRunner, repo *model.Repo, credJSON string, startHead int64, run importAttemptFunc) (ImportResult, error) {
+// importAttemptOut is what one verified import attempt produced.
+type importAttemptOut struct {
+	headSHA, branch string
+	// entries is the git head tree the native head was verified against.
+	entries []gitcache.TreeEntry
+	// normalized holds the *-comments.md files of the head whose records
+	// need a new note_commit_sha, by path, as their rewritten bytes. It is
+	// computed while the clone exists and committed only once the remote is
+	// known not to have moved.
+	normalized map[string][]byte
+}
+
+// importAttemptFunc runs one import attempt against a fresh clone. prevHead
+// is the head the previous attempt imported ("" on the first attempt).
+type importAttemptFunc func(attempt int, prevHead string) (importAttemptOut, error)
+
+// attempts runs an attempt, re-checks the remote branch, re-runs once if it
+// moved meanwhile, and, once the native head matches the remote head, writes
+// the comment normalization snapshot (if any) and verifies it.
+func (r importRun) attempts(ctx context.Context, run importAttemptFunc) (ImportResult, error) {
 	prev := ""
 	for attempt := 1; ; attempt++ {
-		headSHA, branch, files, err := run(attempt, prev)
+		out, err := run(attempt, prev)
 		if err != nil {
 			return ImportResult{}, err
 		}
-		remoteHead, err := g.RemoteBranchHead(repo.RemoteURL, credJSON, branch)
+		remoteHead, err := r.g.RemoteBranchHead(r.repo.RemoteURL, r.credJSON, out.branch)
 		if err != nil {
 			return ImportResult{}, importGitError("re-check remote head", err)
 		}
-		if remoteHead == headSHA {
-			seq, err := deps.Store.SnapshotHead(ctx, repo.ID)
+		if remoteHead == out.headSHA {
+			if err := commitNormalizedComments(ctx, r.cs, r.repo.ID, out.entries, out.normalized, r.author, r.authorName); err != nil {
+				return ImportResult{}, err
+			}
+			seq, err := r.deps.Store.SnapshotHead(ctx, r.repo.ID)
 			if err != nil {
 				return ImportResult{}, err
 			}
-			return ImportResult{Snapshots: int(seq - startHead), Files: files, HeadSHA: headSHA}, nil
+			return ImportResult{
+				Snapshots:              int(seq - r.startHead),
+				Files:                  len(out.entries),
+				HeadSHA:                out.headSHA,
+				CommentFilesNormalized: len(out.normalized),
+			}, nil
 		}
 		if attempt >= importMaxAttempts {
 			return ImportResult{}, errImportHeadMoved
 		}
-		log.Printf("[pubobs] import %s: remote %s moved during import (%s -> %s), re-importing", repo.ID, branch, headSHA, remoteHead)
-		prev = headSHA
+		log.Printf("[pubobs] import %s: remote %s moved during import (%s -> %s), re-importing", r.repo.ID, out.branch, out.headSHA, remoteHead)
+		prev = out.headSHA
 	}
 }
 
@@ -280,31 +318,49 @@ func newImportClone() (tmp, dir string, err error) {
 // returning), commits every tracked file at its head as one snapshot (paths
 // no longer at the head are deleted), and verifies the native head against
 // git's blob SHAs.
-func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON, author, authorName, message string, attempt int) (headSHA, branch string, files int, err error) {
+func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON, author, authorName, message string, attempt int) (importAttemptOut, error) {
+	headSHA, branch, entries, blobs, err := importHeadCommit(ctx, g, cs, repo, credJSON, author, authorName, message, attempt)
+	if err != nil {
+		return importAttemptOut{}, err
+	}
+	// A shallow clone cannot say which note version a record was written
+	// against, so every recorded SHA becomes "" (unknown, never outdated).
+	return importAttemptOut{
+		headSHA: headSHA, branch: branch, entries: entries,
+		normalized: normalizedComments(entries, blobs, nil),
+	}, nil
+}
+
+// importHeadCommit is importHeadAttempt's clone, commit and verification. It
+// also returns the head's tree and blobs.
+func importHeadCommit(ctx context.Context, g *gitcache.GitRunner, cs *contentstore.Store, repo *model.Repo, credJSON, author, authorName, message string, attempt int) (headSHA, branch string, entries []gitcache.TreeEntry, blobs map[string][]byte, err error) {
+	fail := func(err error) (string, string, []gitcache.TreeEntry, map[string][]byte, error) {
+		return "", "", nil, nil, err
+	}
 	tmp, dir, err := newImportClone()
 	if err != nil {
-		return "", "", 0, err
+		return fail(err)
 	}
 	defer os.RemoveAll(tmp)
 
 	if err := g.Clone(dir, repo.RemoteURL, credJSON, repo.DefaultBranch); err != nil {
-		return "", "", 0, importGitError("clone", err)
+		return fail(importGitError("clone", err))
 	}
 	if headSHA, err = g.RevParseHEAD(dir); err != nil {
-		return "", "", 0, fmt.Errorf("%w: the remote has no commits to import", errImportUnsupported)
+		return fail(fmt.Errorf("%w: the remote has no commits to import", errImportUnsupported))
 	}
 	if branch, err = g.CurrentBranch(dir); err != nil {
-		return "", "", 0, importGitError("read cloned branch", err)
+		return fail(importGitError("read cloned branch", err))
 	}
 	if branch != repo.DefaultBranch {
 		log.Printf("[pubobs] import %s: cloned branch %q, not the configured default branch %q (Clone fell back to the remote's default)", repo.ID, branch, repo.DefaultBranch)
 	}
-	entries, err := g.LsTree(dir, headSHA)
+	entries, err = g.LsTree(dir, headSHA)
 	if err != nil {
-		return "", "", 0, importGitError("list files", err)
+		return fail(importGitError("list files", err))
 	}
 	if err := checkImportEntries(entries); err != nil {
-		return "", "", 0, err
+		return fail(err)
 	}
 	shas := make([]string, 0, len(entries))
 	seenSHA := map[string]bool{}
@@ -314,14 +370,14 @@ func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentst
 			shas = append(shas, e.SHA)
 		}
 	}
-	blobs, err := g.ReadBlobs(dir, shas)
+	blobs, err = g.ReadBlobs(dir, shas)
 	if err != nil {
-		return "", "", 0, importGitError("read files", err)
+		return fail(importGitError("read files", err))
 	}
 
 	head, err := cs.Head(ctx, repo.ID)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("read native head: %w", err)
+		return fail(fmt.Errorf("read native head: %w", err))
 	}
 	inGit := make(map[string]bool, len(entries))
 	changes := make([]contentstore.Change, 0, len(entries))
@@ -335,15 +391,15 @@ func importHeadAttempt(ctx context.Context, g *gitcache.GitRunner, cs *contentst
 		}
 	}
 	if _, err := cs.Commit(ctx, repo.ID, changes, author, message, false, contentstore.WithAuthorName(authorName)); err != nil {
-		return "", "", 0, fmt.Errorf("commit imported files: %w", err)
+		return fail(fmt.Errorf("commit imported files: %w", err))
 	}
 	if importAfterCommitHook != nil {
 		importAfterCommitHook(attempt)
 	}
 	if err := verifyImportedHead(ctx, cs, repo.ID, entries); err != nil {
-		return "", "", 0, err
+		return fail(err)
 	}
-	return headSHA, branch, len(entries), nil
+	return headSHA, branch, entries, blobs, nil
 }
 
 // checkImportEntries fails on any tree entry that cannot be stored faithfully
@@ -400,6 +456,92 @@ func verifyImportedHead(ctx context.Context, cs *contentstore.Store, repoID stri
 	return nil
 }
 
+// normalizeMessage is the message of the snapshot that rewrites comment
+// records after an import.
+const normalizeMessage = "Normalized comment records after import"
+
+// normalizedComments returns the head's *-comments.md files whose records
+// change under resolve, as path → rewritten bytes (nil when none change).
+// Comments written under git record a git commit SHA as note_commit_sha,
+// while native repos compare it with the note's blob SHA; resolve(notePath,
+// sha) gives the replacement, and a nil resolve replaces every SHA with ""
+// (unknown: never shown as outdated).
+func normalizedComments(entries []gitcache.TreeEntry, blobs map[string][]byte, resolve func(notePath, sha string) string) map[string][]byte {
+	var out map[string][]byte
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Path, commentsSuffix) {
+			continue
+		}
+		notePath := commentsNotePath(e.Path)
+		orig := string(blobs[e.SHA])
+		rewritten := gitcache.RewriteCommentSHAs(orig, func(sha string) string {
+			if resolve == nil {
+				return ""
+			}
+			return resolve(notePath, sha)
+		})
+		if rewritten != orig {
+			if out == nil {
+				out = map[string][]byte{}
+			}
+			out[e.Path] = []byte(rewritten)
+		}
+	}
+	return out
+}
+
+const commentsSuffix = "-comments.md"
+
+// commentsNotePath is the note a comments file belongs to:
+// "dir/note-comments.md" → "dir/note.md".
+func commentsNotePath(commentsPath string) string {
+	return strings.TrimSuffix(commentsPath, commentsSuffix) + ".md"
+}
+
+// commitNormalizedComments writes normalized (see importAttemptOut) as one
+// snapshot on top of the verified import, guarded by each file's imported
+// ver, then verifies the whole head: the same files as git's head, every
+// other file still at git's blob SHA, each rewritten file at the SHA of its
+// expected bytes. Nothing is written when normalized is empty.
+func commitNormalizedComments(ctx context.Context, cs *contentstore.Store, repoID string, entries []gitcache.TreeEntry, normalized map[string][]byte, author, authorName string) error {
+	if len(normalized) == 0 {
+		return nil
+	}
+	changes := make([]contentstore.Change, 0, len(normalized))
+	for _, e := range entries {
+		if c, ok := normalized[e.Path]; ok {
+			changes = append(changes, contentstore.Change{Path: e.Path, Content: c, BaseVer: e.SHA})
+		}
+	}
+	if len(changes) != len(normalized) {
+		return fmt.Errorf("%w: normalized comment files are not all in the imported head", errImportVerify)
+	}
+	if _, err := cs.Commit(ctx, repoID, changes, author, normalizeMessage, true, contentstore.WithAuthorName(authorName)); err != nil {
+		return fmt.Errorf("commit normalized comment records: %w", err)
+	}
+	head, err := cs.Head(ctx, repoID)
+	if err != nil {
+		return fmt.Errorf("read native head: %w", err)
+	}
+	if len(head.Files) != len(entries) {
+		return fmt.Errorf("%w: after comment normalization the native head has %d files, git has %d", errImportVerify, len(head.Files), len(entries))
+	}
+	var bad []string
+	for _, e := range entries {
+		want := e.SHA
+		if c, ok := normalized[e.Path]; ok {
+			want = contentstore.GitBlobSHA(c)
+		}
+		if f, ok := head.Find(e.Path); !ok || f.Ver != want {
+			bad = append(bad, fmt.Sprintf("%q", e.Path))
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%w: files differ after comment normalization: %s", errImportVerify, strings.Join(bad, ", "))
+	}
+	return nil
+}
+
 // importGitError wraps a git failure with a credential-redacted message.
 // The raw error is not wrapped: it can quote the authenticated remote URL.
 func importGitError(op string, err error) error {
@@ -439,20 +581,21 @@ func handleAdminMigrateNative(deps *Deps) http.HandlerFunc {
 			return
 		}
 		if !body.History {
-			log.Printf("[pubobs] imported repo %s into native storage: %d file(s), %d snapshot(s), git head %s", id, res.Files, res.Snapshots, res.HeadSHA)
-			writeJSON(w, http.StatusOK, map[string]int{"snapshots": res.Snapshots, "files": res.Files})
+			log.Printf("[pubobs] imported repo %s into native storage: %d file(s), %d snapshot(s), %d comment file(s) normalized, git head %s", id, res.Files, res.Snapshots, res.CommentFilesNormalized, res.HeadSHA)
+			writeJSON(w, http.StatusOK, map[string]int{"snapshots": res.Snapshots, "files": res.Files, "comment_files_normalized": res.CommentFilesNormalized})
 			return
 		}
-		log.Printf("[pubobs] imported repo %s into native storage with history: %d commit(s) replayed, %d snapshot(s), %d file(s), %d historical entr(ies) skipped, git head %s",
-			id, res.HistoryCommits, res.Snapshots, res.Files, res.SkippedHistoryTotal, res.HeadSHA)
+		log.Printf("[pubobs] imported repo %s into native storage with history: %d commit(s) replayed, %d snapshot(s), %d file(s), %d historical entr(ies) skipped, %d comment file(s) normalized, git head %s",
+			id, res.HistoryCommits, res.Snapshots, res.Files, res.SkippedHistoryTotal, res.CommentFilesNormalized, res.HeadSHA)
 		examples := res.SkippedHistoryEntries
 		if examples == nil {
 			examples = []string{}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"snapshots":       res.Snapshots,
-			"files":           res.Files,
-			"history_commits": res.HistoryCommits,
+			"snapshots":                res.Snapshots,
+			"files":                    res.Files,
+			"history_commits":          res.HistoryCommits,
+			"comment_files_normalized": res.CommentFilesNormalized,
 			"skipped_history_entries": map[string]any{
 				"total":    res.SkippedHistoryTotal,
 				"examples": examples,

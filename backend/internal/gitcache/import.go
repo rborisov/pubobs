@@ -199,3 +199,63 @@ func (g *GitRunner) FirstParentLog(dir, rev string, max int) ([]CommitInfo, erro
 	}
 	return commits, nil
 }
+
+// PathAt names a path at a commit.
+type PathAt struct {
+	Commit string
+	Path   string
+}
+
+// PathBlobsAt returns the blob SHA of each query's path at its commit, in a
+// single `git cat-file --batch-check` run. A query resolves to "" when the
+// commit is not a full hex object id of a commit in dir, or the path is
+// absent there or is not a blob; such queries are not errors.
+func (g *GitRunner) PathBlobsAt(dir string, queries []PathAt) (map[PathAt]string, error) {
+	out := make(map[PathAt]string, len(queries))
+	var asked []PathAt
+	var in strings.Builder
+	for _, q := range queries {
+		if _, done := out[q]; done {
+			continue
+		}
+		out[q] = ""
+		if !isFullHexSHA(q.Commit) || q.Path == "" || strings.ContainsAny(q.Path, "\n\r\x00") {
+			continue
+		}
+		asked = append(asked, q)
+		// ^{commit} makes a tree or blob id resolve to nothing.
+		in.WriteString(q.Commit + "^{commit}:" + q.Path + "\n")
+	}
+	if len(asked) == 0 {
+		return out, nil
+	}
+	raw, err := g.runRaw(dir, strings.NewReader(in.String()), "cat-file", "--batch-check")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != len(asked) {
+		return nil, fmt.Errorf("git cat-file: %d answers for %d queries", len(lines), len(asked))
+	}
+	for i, line := range lines {
+		// "<oid> <type> <size>", or "<query> missing" / "<query> ambiguous".
+		f := strings.Fields(line)
+		if len(f) == 3 && f[1] == "blob" && isFullHexSHA(f[0]) {
+			out[asked[i]] = f[0]
+		}
+	}
+	return out, nil
+}
+
+// isFullHexSHA reports whether s is a full SHA-1 or SHA-256 object id.
+func isFullHexSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ParsedComment is a single comment parsed from a comments markdown file.
@@ -184,4 +185,145 @@ func ParseComments(content string) []ParsedComment {
 		})
 	}
 	return out
+}
+
+// RewriteCommentSHAs returns content with each record's note-commit-SHA field
+// replaced by resolve(sha). It finds records exactly as ParseComments does and
+// edits only the bytes of that field; everything else (preamble, names,
+// emails, timestamps, bodies, line endings, unparseable regions) is kept byte
+// for byte. Records with no or an empty SHA are left alone and resolve is not
+// called for them. When resolve returns "", the field is removed together with
+// its " | " separator, so the record reads back with an empty SHA and the same
+// email (a trailing " | " would make ParseComments read the email as
+// "<email> |").
+func RewriteCommentSHAs(content string, resolve func(sha string) string) string {
+	const delim = "\n### "
+	// Record bodies (the text after "### ") as [start, end) offsets, split
+	// like ParseComments' strings.Split(content, "\n### ").
+	type span struct{ start, end int }
+	var bounds []int // offsets of each delimiter
+	for off := 0; ; {
+		i := strings.Index(content[off:], delim)
+		if i == -1 {
+			break
+		}
+		bounds = append(bounds, off+i)
+		off += i + len(delim)
+	}
+	var recs []span
+	firstEnd := len(content)
+	if len(bounds) > 0 {
+		firstEnd = bounds[0]
+	}
+	if lead := len(content[:firstEnd]) - len(strings.TrimLeft(content[:firstEnd], "\r\n")); strings.HasPrefix(content[lead:firstEnd], "### ") {
+		recs = append(recs, span{lead + len("### "), firstEnd})
+	}
+	for i, b := range bounds {
+		end := len(content)
+		if i+1 < len(bounds) {
+			end = bounds[i+1]
+		}
+		recs = append(recs, span{b + len(delim), end})
+	}
+
+	var out strings.Builder
+	last := 0
+	for _, r := range recs {
+		part := content[r.start:r.end]
+		nl := strings.Index(part, "\n")
+		if nl == -1 {
+			continue
+		}
+		// The line holding the SHA: the heading line (legacy layout) or the
+		// metadata line after it (current layout), as absolute offsets.
+		lineStart, lineEnd, nFields := -1, -1, 0
+		if f := strings.SplitN(strings.TrimSpace(part[:nl]), " | ", 4); len(f) >= 3 {
+			if _, err := time.Parse(time.RFC3339, strings.TrimSpace(f[1])); err == nil {
+				lineStart, lineEnd, nFields = r.start, r.start+nl, 4
+			}
+		}
+		if lineStart == -1 {
+			rest := part[nl+1:]
+			metaEnd := len(rest)
+			if mnl := strings.Index(rest, "\n"); mnl != -1 {
+				metaEnd = mnl
+			}
+			mf := strings.SplitN(strings.TrimSpace(rest[:metaEnd]), " | ", 3)
+			if len(mf) < 2 {
+				continue
+			}
+			if _, err := time.Parse(time.RFC3339, strings.TrimSpace(mf[0])); err != nil {
+				continue
+			}
+			lineStart, lineEnd, nFields = r.start+nl+1, r.start+nl+1+metaEnd, 3
+		}
+		sepStart, shaStart, shaEnd, ok := commentSHAField(content[lineStart:lineEnd], nFields)
+		if !ok {
+			continue
+		}
+		sha := content[lineStart+shaStart : lineStart+shaEnd]
+		raw := resolve(sha)
+		if raw == sha {
+			continue
+		}
+		repl := strings.TrimSpace(sanitizeHeaderField(raw))
+		// Candidate edits, as [cut, shaEnd) replaced by ins. Each is kept
+		// only if the record parses back identically apart from the SHA.
+		type edit struct {
+			cut int
+			ins string
+		}
+		cands := []edit{{lineStart + shaStart, repl}}
+		if repl == "" {
+			cands = []edit{{lineStart + sepStart, ""}, {lineStart + shaStart, ""}}
+		}
+		want := ParseComments("### " + part)
+		if len(want) != 1 {
+			continue
+		}
+		want[0].NoteCommitSHA = repl
+		for _, e := range cands {
+			got := ParseComments("### " + content[r.start:e.cut] + e.ins + content[lineStart+shaEnd:r.end])
+			if len(got) == 1 && got[0] == want[0] {
+				out.WriteString(content[last:e.cut])
+				out.WriteString(e.ins)
+				last = lineStart + shaEnd
+				break
+			}
+		}
+		// No candidate round-trips (for example an empty email next to a
+		// removed SHA would make the record unparseable): the record is
+		// left exactly as it was.
+	}
+	if last == 0 {
+		return content
+	}
+	out.WriteString(content[last:])
+	return out.String()
+}
+
+// commentSHAField locates the SHA in a record's header or metadata line,
+// split into at most n " | "-separated fields the way ParseComments splits
+// it: the SHA is the trimmed last field, present only when there are n
+// fields and it is non-empty. Offsets are relative to line: sepStart is where
+// the " | " before the field begins, [shaStart, shaEnd) the SHA itself.
+func commentSHAField(line string, n int) (sepStart, shaStart, shaEnd int, ok bool) {
+	trimmed := strings.TrimSpace(line)
+	lead := len(line) - len(strings.TrimLeftFunc(line, unicode.IsSpace))
+	f := strings.SplitN(trimmed, " | ", n)
+	if len(f) != n {
+		return 0, 0, 0, false
+	}
+	fieldStart := 0
+	for _, x := range f[:n-1] {
+		fieldStart += len(x) + len(" | ")
+	}
+	field := f[n-1]
+	sha := strings.TrimSpace(field)
+	if sha == "" {
+		return 0, 0, 0, false
+	}
+	inField := len(field) - len(strings.TrimLeftFunc(field, unicode.IsSpace))
+	shaStart = lead + fieldStart + inField
+	return lead + fieldStart - len(" | "), shaStart, shaStart + len(sha), true
 }

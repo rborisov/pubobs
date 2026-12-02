@@ -461,7 +461,7 @@ func TestMigrateNativeEndpoint_roles(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var resp map[string]int
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
-	require.Equal(t, map[string]int{"snapshots": 1, "files": 2}, resp)
+	require.Equal(t, map[string]int{"snapshots": 1, "files": 2, "comment_files_normalized": 0}, resp)
 	require.Equal(t, "native", repoBackend(t, deps, "g1"))
 
 	// Now native: a second migration is refused.

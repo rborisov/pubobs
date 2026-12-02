@@ -595,7 +595,7 @@ func TestMigrateNativeEndpoint_history(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	var resp map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
-	require.ElementsMatch(t, []string{"snapshots", "files", "history_commits", "skipped_history_entries"}, keysOf(resp))
+	require.ElementsMatch(t, []string{"snapshots", "files", "history_commits", "skipped_history_entries", "comment_files_normalized"}, keysOf(resp))
 	require.JSONEq(t, `3`, string(resp["snapshots"]))
 	require.JSONEq(t, `3`, string(resp["files"]))
 	require.JSONEq(t, `3`, string(resp["history_commits"]))
@@ -608,7 +608,7 @@ func TestMigrateNativeEndpoint_history(t *testing.T) {
 	deps2 := newImportDeps(t, bare2)
 	rr = migrateReq(t, deps2, "admin", false, "g1", `{"history":true}`)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.JSONEq(t, `{"snapshots":1,"files":1,"history_commits":1,"skipped_history_entries":{"total":0,"examples":[]}}`, rr.Body.String())
+	require.JSONEq(t, `{"snapshots":1,"files":1,"history_commits":1,"comment_files_normalized":0,"skipped_history_entries":{"total":0,"examples":[]}}`, rr.Body.String())
 }
 
 func keysOf(m map[string]json.RawMessage) []string {
