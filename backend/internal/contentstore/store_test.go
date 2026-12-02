@@ -800,42 +800,66 @@ func TestDeleteRepo_removesBlobsAndManifests(t *testing.T) {
 	}
 }
 
+// Writer A is parked after writing its blob and manifest, before the index
+// append. Writer B, on a different Store instance over the same repo, must
+// not write anything until A is released: the commit lock is shared.
 func TestCommit_lockSharedAcrossStoreInstances(t *testing.T) {
-	for round := 0; round < 20; round++ {
-		e := newEnv(t)
-		mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("base")}})
-		base := GitBlobSHA([]byte("base"))
-		stores := []*Store{e.s, New(e.fs, e.idx)}
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		start := make(chan struct{})
-		for i := range stores {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				_, errs[i] = stores[i].Commit(ctx, "r1", []Change{
-					{Path: "a.md", Content: []byte{byte('x' + i)}, BaseVer: base},
-				}, "u", "m", true)
-			}(i)
+	e := newEnv(t)
+	mustCommit(t, e.s, []Change{{Path: "a.md", Content: []byte("base")}})
+	base := GitBlobSHA([]byte("base"))
+
+	parked := make(chan struct{})
+	release := make(chan struct{})
+	e.idx.beforeAppend = func(row model.SnapshotRow) {
+		if row.AuthorUserID != "A" {
+			return
 		}
-		close(start)
-		wg.Wait()
-		var nils, conflicts int
-		var ce *ConflictError
-		for _, err := range errs {
-			switch {
-			case err == nil:
-				nils++
-			case errors.As(err, &ce):
-				conflicts++
-			default:
-				t.Fatalf("unexpected error: %v", err)
-			}
-		}
-		if nils != 1 || conflicts != 1 {
-			t.Fatalf("round %d: nils=%d conflicts=%d", round, nils, conflicts)
-		}
+		close(parked)
+		<-release
+	}
+
+	var wg sync.WaitGroup
+	var errA, errB error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, errA = e.s.Commit(ctx, "r1", []Change{{Path: "a.md", Content: []byte("from-A"), BaseVer: base}}, "A", "a", true)
+	}()
+	<-parked
+	writesAtPark := e.fs.writeCount()
+
+	other := New(e.fs, e.idx) // distinct instance, shares the global lock
+	bDone := make(chan struct{})
+	go func() {
+		defer close(bDone)
+		_, errB = other.Commit(ctx, "r1", []Change{{Path: "a.md", Content: []byte("from-B"), BaseVer: base}}, "B", "b", true)
+	}()
+	select {
+	case <-bDone:
+		t.Fatal("B finished while A was parked: commit lock is not shared")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if n := e.fs.writeCount(); n != writesAtPark {
+		t.Fatalf("B wrote %d object(s) while A held the commit lock", n-writesAtPark)
+	}
+
+	close(release)
+	wg.Wait()
+	<-bDone
+	var ce *ConflictError
+	if errA != nil || !errors.As(errB, &ce) {
+		t.Fatalf("errA = %v, errB = %v", errA, errB)
+	}
+	m, err := e.s.Manifest(ctx, "r1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := m.Find("a.md")
+	if f.Ver != GitBlobSHA([]byte("from-A")) || m.Author != "A" {
+		t.Fatalf("manifest 2 = %+v", m)
+	}
+	if got := readString(t, e.s, 0, "a.md"); got != "from-A" {
+		t.Fatalf("a.md = %q", got)
 	}
 }
 

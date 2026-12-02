@@ -18,7 +18,8 @@ type storeSet struct {
 	asset      renderstore.RenderStore
 	// content is the EncryptingStore for contentstore blobs/manifests
 	// (key prefix "content/"; its own local dir, not the render/asset dirs).
-	content renderstore.RenderStore
+	content      renderstore.RenderStore
+	contentPlain renderstore.RenderStore
 }
 
 // Resolver returns the right render/asset store for a repo based on its
@@ -81,7 +82,7 @@ func (r *Resolver) buildSet(storeType, endpoint, bucket, accessKey, secretKey, r
 	if err != nil {
 		return storeSet{}, err
 	}
-	return storeSet{render: render, assetPlain: assetPlain, asset: asset, content: content}, nil
+	return storeSet{render: render, assetPlain: assetPlain, asset: asset, content: content, contentPlain: contentPlain}, nil
 }
 
 // Rebuild re-reads all destinations from the DB and rebuilds the per-id map.

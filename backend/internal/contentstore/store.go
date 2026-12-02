@@ -78,12 +78,12 @@ func WithAuthorName(name string) CommitOption { return func(o *commitOpts) { o.a
 //
 // Commits to one repo are serialised in-process, across every Store
 // instance (the lock registry is package-global, so building a Store per
-// call is safe). That lock is what makes
-// the manifest write safe: snapshots/<seq>.json has no conditional put, so
-// two writers racing for the same seq could otherwise overwrite each
-// other's manifest before the index row decides the winner. The
-// ErrSeqTaken retry covers a writer outside this Store (another instance
-// or process); full safety across processes would need a conditional put.
+// call is safe). That lock is what makes the manifest write safe:
+// snapshots/<seq>.json has no conditional put, so two writers racing for
+// the same seq could otherwise overwrite each other's manifest before the
+// index row decides the winner. The ErrSeqTaken retry covers a writer in
+// another process only; full safety across processes would need a
+// conditional put.
 type Store struct {
 	io  blobIO
 	idx SnapshotIndex

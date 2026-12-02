@@ -153,4 +153,14 @@ func TestResolver_contentStoreFor_localAndDestination(t *testing.T) {
 	_, isEnc = cs2.(*renderstore.EncryptingStore)
 	require.True(t, isEnc)
 	require.NotSame(t, cs, cs2, "destination store differs from the local one")
+
+	as2, err := r.AssetStoreFor(ctx, "r1")
+	require.NoError(t, err)
+	require.NotSame(t, as2, cs2, "content store must not be the asset store")
+
+	plain, ok := storageresolver.ContentPlainForDestination(r, &destID).(*renderstore.S3RenderStore)
+	require.True(t, ok, "destination content store wraps an S3 store")
+	require.Equal(t, "content/r1/x.enc", plain.ObjectKey("r1", "x"), "S3 key prefix is content/")
+	// Local content store is distinct from the destination's.
+	require.NotSame(t, storageresolver.ContentPlainForDestination(r, nil), storageresolver.ContentPlainForDestination(r, &destID))
 }
