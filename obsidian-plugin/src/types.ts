@@ -25,6 +25,9 @@ export interface RepoMapping {
   repoName: string;    // display name, fetched from /api/repos
   vaultFolder: string; // absolute vault path (e.g. "Notes/Published")
   subfolder: string;   // path prefix within repo (e.g. "" or "posts/")
+  // Identity of the synced folder, mirrored in its .pubobs marker. Absent on
+  // mappings that predate markers; generated on first verification.
+  folderId?: string;
   // Storage backend, refreshed from /api/repos. Absent = not known: a server
   // that predates the field, or not refreshed yet. Treated as git for the
   // credential UI, and as "not native" for the deletion format.

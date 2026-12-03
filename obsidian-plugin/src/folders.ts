@@ -75,8 +75,15 @@ export function checkCandidate(
   selfRepoId: string,
 ): { ok: true; adopt?: Marker } | { ok: false; reason: string } {
   for (const [id, m] of Object.entries(mappings)) {
-    if (id === selfRepoId || !m.vaultFolder) continue;
-    if (pathRelation(candidate, m.vaultFolder) !== 'apart') {
+    if (!norm(m.vaultFolder ?? '')) continue;
+    const rel = pathRelation(candidate, m.vaultFolder);
+    if (id === selfRepoId) {
+      // The repo's own folder: re-picking it is fine, nesting with it is not
+      // (it would leave an ancestor/descendant marker pair).
+      if (rel !== 'apart' && rel !== 'same') {
+        return { ok: false, reason: `Overlaps this repo's current folder (${m.vaultFolder}).` };
+      }
+    } else if (rel !== 'apart') {
       return { ok: false, reason: `Overlaps the folder synced with "${m.repoName}" (${m.vaultFolder}).` };
     }
   }
@@ -86,7 +93,10 @@ export function checkCandidate(
     if (f.marker.repo_id !== selfRepoId) {
       return { ok: false, reason: `Overlaps a folder marked for "${f.marker.repo_name}" (${f.path || '/'}).` };
     }
-    if (pathRelation(candidate, f.path) === 'same') adopt = f.marker;
+    if (pathRelation(candidate, f.path) !== 'same') {
+      return { ok: false, reason: `Overlaps another marker of this repo (${f.path || '/'}).` };
+    }
+    adopt = f.marker;
   }
   return adopt ? { ok: true, adopt } : { ok: true };
 }

@@ -95,6 +95,22 @@ describe('checkCandidate', () => {
   it('accepts own current folder', () => {
     expect(checkCandidate('Mine', [], mappings, 'self').ok).toBe(true);
   });
+  it('rejects a child of own mapped folder', () => {
+    expect(checkCandidate('Mine/sub', [], mappings, 'self').ok).toBe(false);
+  });
+  it('rejects a parent of own mapped folder', () => {
+    const r = checkCandidate('Mine', [], { self: map('Mine/deep', 'Me', 'S') }, 'self');
+    expect(r.ok).toBe(false);
+  });
+  it('rejects overlap (not same) with own marker', () => {
+    const own = mk('self', 'F9');
+    expect(checkCandidate('Free/sub', [fm('Free', own)], mappings, 'self').ok).toBe(false);
+    expect(checkCandidate('Free', [fm('Free/sub', own)], mappings, 'self').ok).toBe(false);
+  });
+  it('treats a mapping of "/" or " " as unset', () => {
+    const m = { other: map('/', 'O', 'X'), o2: map(' ', 'O2', 'Y') };
+    expect(checkCandidate('Free', [], m, 'self')).toEqual({ ok: true });
+  });
 });
 
 describe('decideSync', () => {
