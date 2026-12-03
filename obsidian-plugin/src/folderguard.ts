@@ -180,8 +180,12 @@ export class FolderGuard {
   async reconcileAll(): Promise<void> {
     for (const [repoId, mapping] of Object.entries(this.settings.repoMappings)) {
       if (!norm(mapping.vaultFolder)) continue;
-      const r = await this.verify(repoId);
-      if (!r.ok) this.notify(`"${mapping.repoName}": ${r.reason}`);
+      try {
+        const r = await this.verify(repoId);
+        if (!r.ok) this.notify(`"${mapping.repoName}": ${r.reason}`);
+      } catch (e) {
+        this.notify(`"${mapping.repoName}": ${(e as Error)?.message ?? e}`);
+      }
     }
   }
 

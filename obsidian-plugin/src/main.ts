@@ -1,7 +1,9 @@
-import { Plugin, Notice } from 'obsidian';
+import { Plugin, Notice, TAbstractFile, TFolder } from 'obsidian';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
+import { FolderGuard } from './folderguard';
+import type { MarkerFS } from './folders';
 import { PubObsSettingTab } from './settings';
 import { DEFAULT_SETTINGS } from './types';
 import type { PubObsSettings, RepoInfo } from './types';
@@ -11,6 +13,8 @@ export default class PubObsPlugin extends Plugin {
   client!: BackendClient;
   authFlow!: AuthFlow;
   syncManager!: SyncManager;
+  folderGuard!: FolderGuard;
+  private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   private settingTab!: PubObsSettingTab;
 
   async onload(): Promise<void> {
@@ -18,7 +22,37 @@ export default class PubObsPlugin extends Plugin {
 
     this.client = new BackendClient(this.settings, () => this.saveSettings());
     this.authFlow = new AuthFlow(this.client, () => this.settings.backendUrl);
-    this.syncManager = new SyncManager(this.app, this.client, this.settings, () => this.saveSettings());
+    this.folderGuard = new FolderGuard(
+      this.app.vault.adapter as unknown as MarkerFS,
+      this.settings,
+      () => this.saveSettings(),
+      (id, folder, sub) => this.client.upsertFolderMapping(id, folder, sub),
+      msg => new Notice(`PubObs: ${msg}`, 10000),
+    );
+    this.syncManager = new SyncManager(this.app, this.client, this.settings, () => this.saveSettings(), this.folderGuard);
+
+    this.app.workspace.onLayoutReady(async () => {
+      try {
+        await this.folderGuard.bootstrap();
+        await this.folderGuard.reconcileAll();
+      } catch (e: unknown) {
+        new Notice(`PubObs: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
+      }
+    });
+
+    // Only folder changes can move or remove a marker; note edits are ignored.
+    const onFolderEvent = (file: TAbstractFile) => {
+      if (!(file instanceof TFolder) && 'extension' in file) return;
+      this.folderGuard.invalidate();
+      if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+      this.reconcileTimer = setTimeout(() => {
+        this.reconcileTimer = null;
+        void this.folderGuard.reconcileAll();
+      }, 1000);
+    };
+    this.registerEvent(this.app.vault.on('rename', onFolderEvent));
+    this.registerEvent(this.app.vault.on('delete', onFolderEvent));
+    this.registerEvent(this.app.vault.on('create', onFolderEvent));
 
     this.registerObsidianProtocolHandler('pubobs-callback', async params => {
       await this.authFlow.handleCallback(
@@ -65,6 +99,11 @@ export default class PubObsPlugin extends Plugin {
 
     this.settingTab = new PubObsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
+  }
+
+  onunload(): void {
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    this.reconcileTimer = null;
   }
 
   private async syncAllRepos(opts?: { force?: boolean }): Promise<void> {
@@ -131,7 +170,9 @@ export default class PubObsPlugin extends Plugin {
 
     // Remove mappings for repos that no longer exist in the backend
     for (const id of Object.keys(this.settings.repoMappings)) {
-      if (!liveIds.has(id)) delete this.settings.repoMappings[id];
+      if (liveIds.has(id)) continue;
+      await this.folderGuard.release(id);
+      delete this.settings.repoMappings[id];
     }
 
     for (const repo of repos) {
@@ -147,6 +188,7 @@ export default class PubObsPlugin extends Plugin {
         this.settings.repoMappings[repo.id].contentBackend = repo.content_backend;
       }
     }
+    await this.folderGuard.bootstrap();
     await this.saveSettings();
   }
 }

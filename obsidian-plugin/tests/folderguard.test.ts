@@ -349,6 +349,25 @@ describe('reconcileAll', () => {
   });
 });
 
+describe('reconcileAll resilience', () => {
+  it('a throwing verify is reported and does not abort the remaining repos', async () => {
+    const s = setup(
+      { 'A/.pubobs': mkText(mk('r1', 'F1', 'W1')), 'B/.pubobs': mkText(mk('r2', 'F2', 'W2')) },
+      { r1: rm('W1', 'A', 'F1'), r2: rm('W2', 'B', 'F2') },
+    );
+    const real = s.guard.verify.bind(s.guard);
+    const spy = jest.spyOn(s.guard, 'verify').mockImplementation(async (id: string) => {
+      if (id === 'r1') throw new Error('boom');
+      return real(id);
+    });
+    await expect(s.guard.reconcileAll()).resolves.toBeUndefined();
+    expect(spy).toHaveBeenCalledWith('r2');
+    expect(s.notify).toHaveBeenCalledTimes(1);
+    expect(s.notify.mock.calls[0][0]).toContain('W1');
+    expect(s.notify.mock.calls[0][0]).toContain('boom');
+  });
+});
+
 describe('resolveDuplicate', () => {
   it('keeps the chosen marker, removes the other, repoints mapping', async () => {
     const s = setup(

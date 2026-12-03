@@ -1,3 +1,4 @@
+import type { FolderGuard } from './folderguard';
 import { App, TFile, Notice, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import type { BackendClient, SyncFile, SyncAsset, SyncDataFile } from './client';
 import {
@@ -131,6 +132,7 @@ export class SyncManager {
     private client: BackendClient,
     private settings: PubObsSettings,
     private saveSettings: () => Promise<void>,
+    private guard?: FolderGuard,
   ) {}
 
   async syncRepo(repoId: string, opts?: { force?: boolean }): Promise<void> {
@@ -138,12 +140,28 @@ export class SyncManager {
     const mapping = this.settings.repoMappings[repoId];
     if (!mapping) throw new Error(`No folder mapping for repo ${repoId}`);
 
-    const { vaultFolder, subfolder } = mapping;
-
-    if (!vaultFolder) {
+    if (!mapping.vaultFolder) {
       new Notice(`PubObs: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
       return;
     }
+
+    if (this.guard) {
+      // A failing guard blocks this repo only; it must never abort a sync-all.
+      let blocked: string | null = null;
+      try {
+        const v = await this.guard.verify(repoId);
+        if (!v.ok) blocked = v.reason;
+      } catch (e) {
+        blocked = e instanceof Error ? e.message : String(e);
+      }
+      if (blocked !== null) {
+        new Notice(`PubObs: "${mapping.repoName}" not synced — ${blocked}`, 10000);
+        return;
+      }
+    }
+
+    // Read after the guard: verify may have repointed the folder (a move).
+    const { vaultFolder, subfolder } = mapping;
 
     // ── Pull phase ──────────────────────────────────────────────────────────────
     const notice = new Notice('PubObs: checking for remote changes…', 0);

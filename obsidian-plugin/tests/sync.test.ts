@@ -499,6 +499,65 @@ describe('SyncManager.syncRepo', () => {
     expect(syncFiles).toHaveLength(1);
     expect(syncFiles[0].path).toBe('notes/foo.md');
   });
+
+  describe('folder guard', () => {
+    const notices = () => (jest.requireMock('obsidian') as { __notices: string[] }).__notices;
+    beforeEach(() => { notices().length = 0; });
+
+    test('syncRepo stops before any request when the guard blocks', async () => {
+      const app = makeMockApp();
+      const client = makeMockClient();
+      const settings = makeSettings();
+      const guard = { verify: jest.fn().mockResolvedValue({ ok: false, reason: 'marker mismatch' }) };
+      const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
+
+      await manager.syncRepo('repo-1');
+
+      expect(guard.verify).toHaveBeenCalledWith('repo-1');
+      expect(client.listFiles).not.toHaveBeenCalled();
+      expect(client.sync).not.toHaveBeenCalled();
+      expect(notices().some(n => n.includes('Test') && n.includes('marker mismatch'))).toBe(true);
+    });
+
+    test('syncRepo treats a throwing guard as blocked and does not propagate', async () => {
+      const app = makeMockApp();
+      const client = makeMockClient();
+      const settings = makeSettings();
+      const guard = { verify: jest.fn().mockRejectedValue(new Error('disk exploded')) };
+      const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
+
+      await expect(manager.syncRepo('repo-1')).resolves.toBeUndefined();
+
+      expect(client.listFiles).not.toHaveBeenCalled();
+      expect(notices().some(n => n.includes('"Test" not synced') && n.includes('disk exploded'))).toBe(true);
+    });
+
+    test('syncRepo proceeds when the guard allows, using the re-read folder', async () => {
+      const app = makeMockApp();
+      const client = makeMockClient([{ path: 'notes/foo.md', content: '# Foo', sha: 'abc' }]);
+      const settings = makeSettings();
+      const guard = {
+        verify: jest.fn().mockImplementation(async () => {
+          settings.repoMappings['repo-1'].vaultFolder = 'Moved';
+          return { ok: true };
+        }),
+      };
+      const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
+
+      await manager.syncRepo('repo-1');
+
+      expect(client.listFiles).toHaveBeenCalled();
+      expect(app.vault.create).toHaveBeenCalledWith('Moved/notes/foo.md', '# Foo');
+    });
+
+    test('SyncManager without a guard behaves as before', async () => {
+      const app = makeMockApp();
+      const client = makeMockClient([{ path: 'notes/foo.md', content: '# Foo', sha: 'abc' }]);
+      const manager = new SyncManager(app as any, client as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
+      await manager.syncRepo('repo-1');
+      expect(app.vault.create).toHaveBeenCalledWith('Published/notes/foo.md', '# Foo');
+    });
+  });
 });
 
 describe('SyncManager key handling', () => {
