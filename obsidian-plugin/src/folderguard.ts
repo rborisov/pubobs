@@ -50,6 +50,10 @@ export class FolderGuard {
 
   private async persistMapping(repoId: string, folder: string): Promise<void> {
     await this.saveSettings();
+    await this.upsertQuietly(repoId, folder);
+  }
+
+  private async upsertQuietly(repoId: string, folder: string): Promise<void> {
     try {
       await this.upsertMapping(repoId, folder, this.settings.repoMappings[repoId]?.subfolder ?? '');
     } catch { /* server mapping is best effort; the marker is the identity */ }
@@ -86,12 +90,25 @@ export class FolderGuard {
       this.invalidate();
       return { ok: false, reason: `Could not write the folder marker: ${(e as Error)?.message ?? e}` };
     }
-    if (oldPath && oldPath !== path && oldId) await this.removeMarkerIfOurs(oldPath, oldId);
 
+    // Commit order: new marker (written) -> settings saved -> old marker removed.
+    const prevFolder = mapping.vaultFolder;
+    const prevId = mapping.folderId;
     mapping.vaultFolder = path;
     mapping.folderId = folderId;
+    try {
+      await this.saveSettings();
+    } catch (e) {
+      mapping.vaultFolder = prevFolder;
+      if (prevId === undefined) delete mapping.folderId; else mapping.folderId = prevId;
+      // Only remove a marker this call created, never an adopted pre-existing one.
+      if (!check.adopt) await this.removeMarkerIfOurs(path, folderId);
+      this.invalidate();
+      return { ok: false, reason: `Could not save settings: ${(e as Error)?.message ?? e}` };
+    }
+    if (oldPath && oldPath !== path && oldId) await this.removeMarkerIfOurs(oldPath, oldId);
     this.invalidate();
-    await this.persistMapping(repoId, path);
+    await this.upsertQuietly(repoId, path);
     return { ok: true };
   }
 

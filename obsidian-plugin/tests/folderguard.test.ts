@@ -115,6 +115,41 @@ describe('claim', () => {
     expect('Old/.pubobs' in s.v.files).toBe(true);
   });
 
+  it('rolls back when saveSettings rejects', async () => {
+    const s = setup(
+      { 'Old/.pubobs': mkText(mk('r1', 'F1', 'Wiki')), 'Old/a.md': 'x', 'New/b.md': 'y' },
+      { r1: rm('Wiki', 'Old', 'F1') },
+    );
+    s.save.mockRejectedValue(new Error('disk full'));
+    const r = await s.guard.claim('r1', 'New');
+    expect(r.ok).toBe(false);
+    expect(s.settings.repoMappings.r1.vaultFolder).toBe('Old');
+    expect(s.settings.repoMappings.r1.folderId).toBe('F1');
+    expect('New/.pubobs' in s.v.files).toBe(false);
+    expect('Old/.pubobs' in s.v.files).toBe(true);
+    expect(s.upsert).not.toHaveBeenCalled();
+  });
+
+  it('rollback keeps an adopted pre-existing marker', async () => {
+    const s = setup({ 'A/.pubobs': mkText(mk('r1', 'F9', 'Wiki')) }, { r1: rm('Wiki', '') });
+    s.save.mockRejectedValue(new Error('x'));
+    expect((await s.guard.claim('r1', 'A')).ok).toBe(false);
+    expect('A/.pubobs' in s.v.files).toBe(true);
+    expect(s.settings.repoMappings.r1.folderId).toBeUndefined();
+  });
+
+  it('removes the old marker only after settings are saved', async () => {
+    const s = setup(
+      { 'Old/.pubobs': mkText(mk('r1', 'F1', 'Wiki')), 'New/b.md': 'y' },
+      { r1: rm('Wiki', 'Old', 'F1') },
+    );
+    let oldPresentAtSave: boolean | null = null;
+    s.save.mockImplementation(async () => { oldPresentAtSave = 'Old/.pubobs' in s.v.files; });
+    expect(await s.guard.claim('r1', 'New')).toEqual({ ok: true });
+    expect(oldPresentAtSave).toBe(true);
+    expect('Old/.pubobs' in s.v.files).toBe(false);
+  });
+
   it('swallows upsertMapping errors', async () => {
     const s = setup({ 'A/a.md': 'x' }, { r1: rm('Wiki', '') });
     s.upsert.mockRejectedValue(new Error('offline'));
