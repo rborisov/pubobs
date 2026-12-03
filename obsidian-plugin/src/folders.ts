@@ -43,7 +43,17 @@ const norm = (p: string) => p.trim().replace(/^\/+|\/+$/g, '');
 export async function findMarkers(fs: MarkerFS): Promise<FoundMarker[]> {
   const out: FoundMarker[] = [];
   const walk = async (dir: string): Promise<void> => {
-    const { files, folders } = await fs.list(dir);
+    let listing: { files: string[]; folders: string[] };
+    try {
+      listing = await fs.list(dir);
+    } catch (e) {
+      // A directory that cannot be listed (e.g. a dangling symlink makes the
+      // adapter's stat fail with ENOENT) must not abort the whole scan — that
+      // would block every repo. The root must still be listable.
+      if (dir === '') throw e;
+      return;
+    }
+    const { files, folders } = listing;
     if (files.some(f => baseName(f) === MARKER_NAME)) {
       try {
         const marker = parseMarker(await fs.read(join(dir, MARKER_NAME)));

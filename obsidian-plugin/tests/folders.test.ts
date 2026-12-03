@@ -45,6 +45,29 @@ describe('parseMarker', () => {
   });
 });
 
+describe('findMarkers unlistable directories', () => {
+  it('skips a directory whose listing throws and still finds the others', async () => {
+    const base = memFS({
+      'Good/.pubobs': serializeMarker(mk('r1', 'f1')),
+      'Bad/x.md': 'x',
+      'Bad/.pubobs': serializeMarker(mk('r2', 'f2')),
+    });
+    const fs: MarkerFS = {
+      ...base,
+      async list(dir) {
+        if (dir === 'Bad') throw new Error("ENOENT: no such file or directory, stat '/v/Bad/link'");
+        return base.list(dir);
+      },
+    };
+    expect((await findMarkers(fs)).map(f => f.path)).toEqual(['Good']);
+  });
+
+  it('still throws when the vault root cannot be listed', async () => {
+    const fs: MarkerFS = { ...memFS({}), async list() { throw new Error('boom'); } };
+    await expect(findMarkers(fs)).rejects.toThrow('boom');
+  });
+});
+
 describe('findMarkers', () => {
   it('skips dot folders', async () => {
     const fs = memFS({

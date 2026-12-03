@@ -1,6 +1,6 @@
 {
   "name": "pubobs",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "PubObs Obsidian plugin",
   "main": "main.js",
   "scripts": {

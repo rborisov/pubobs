@@ -199,7 +199,8 @@ export default class PubObsPlugin extends Plugin {
         this.settings.repoMappings[repo.id].contentBackend = repo.content_backend;
       }
     }
-    await this.folderGuard.bootstrap();
+    // The refresh must never fail because of the marker scan.
+    try { await this.folderGuard.bootstrap(); } catch (e) { console.error('[PubObs] marker bootstrap failed:', e); }
     await this.saveSettings();
   }
 }
