@@ -2,7 +2,7 @@ import { App, PluginSettingTab, Setting, Notice, AbstractInputSuggest, TFolder, 
 import type PubObsPlugin from './main';
 import type { RepoInfo } from './types';
 import { showsGitCredentialUI } from './versioning';
-import { describeFolderChange } from './folders';
+import { createFolderCommitter } from './folders';
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
   constructor(app: App, inputEl: HTMLInputElement) {
@@ -118,22 +118,13 @@ export class PubObsSettingTab extends PluginSettingTab {
         // Commit only on Enter, blur, or a picker selection — never per
         // keystroke, so a half-typed path is never claimed (marker written).
         let setField: (v: string) => void = () => {};
-        const commit = async (raw: string) => {
-          const next = raw.trim();
-          const prev = this.plugin.settings.repoMappings[repoId]?.vaultFolder ?? '';
-          const change = describeFolderChange(prev, next);
-          if (change === 'noop') return;
-          if (change === 'release') {
-            await this.plugin.folderGuard.release(repoId);
-            setField('');
-            return;
-          }
-          const r = await this.plugin.folderGuard.claim(repoId, next);
-          if (!r.ok) {
-            new Notice(r.reason, 8000);
-            setField(prev);
-          }
-        };
+        const commit = createFolderCommitter({
+          getCommitted: () => this.plugin.settings.repoMappings[repoId]?.vaultFolder ?? '',
+          claim: next => this.plugin.folderGuard.claim(repoId, next),
+          release: () => this.plugin.folderGuard.release(repoId),
+          setField: v => setField(v),
+          notify: m => { new Notice(m, 8000); },
+        });
 
         new Setting(containerEl)
           .setName(mapping.repoName)

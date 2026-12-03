@@ -152,3 +152,48 @@ export function describeFolderChange(prev: string, next: string): 'claim' | 'rel
   if (a === b) return 'noop';
   return b === '' ? 'release' : 'claim';
 }
+
+export interface FolderCommitDeps {
+  /** The committed mapping value (read fresh each call). */
+  getCommitted: () => string;
+  claim: (next: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  release: () => Promise<void>;
+  setField: (value: string) => void;
+  notify: (message: string) => void;
+}
+
+/**
+ * Build a per-row commit function: runs claim/release for a changed value,
+ * resets the field on rejection or thrown error, and ignores calls made while
+ * one is already in flight (picker select followed by blur).
+ */
+export function createFolderCommitter(d: FolderCommitDeps): (raw: string) => Promise<void> {
+  let busy = false;
+  return async (raw: string) => {
+    if (busy) return;
+    busy = true;
+    try {
+      const prev = d.getCommitted();
+      const change = describeFolderChange(prev, raw.trim());
+      if (change === 'noop') return;
+      try {
+        if (change === 'release') {
+          await d.release();
+        } else {
+          const r = await d.claim(raw.trim());
+          if (!r.ok) {
+            d.notify(r.reason);
+            d.setField(prev);
+            return;
+          }
+        }
+        d.setField(d.getCommitted());
+      } catch (e) {
+        d.notify('PubObs: ' + (e instanceof Error ? e.message : String(e)));
+        d.setField(d.getCommitted());
+      }
+    } finally {
+      busy = false;
+    }
+  };
+}
