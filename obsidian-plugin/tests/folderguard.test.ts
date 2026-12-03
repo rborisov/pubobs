@@ -138,6 +138,23 @@ describe('claim', () => {
     expect(s.settings.repoMappings.r1.folderId).toBeUndefined();
   });
 
+  it('same-path re-claim keeps the live marker when save rejects', async () => {
+    const text = mkText(mk('r1', 'F1', 'Wiki'));
+    const s = setup({ 'W/.pubobs': text, 'W/a.md': 'x' }, { r1: rm('Wiki', 'W', 'F1') });
+    s.save.mockRejectedValue(new Error('x'));
+    expect((await s.guard.claim('r1', 'W')).ok).toBe(false);
+    expect(s.v.files['W/.pubobs']).toBe(text);
+    expect(s.settings.repoMappings.r1).toEqual(rm('Wiki', 'W', 'F1'));
+  });
+
+  it('same-path re-claim removes the marker it created when save rejects', async () => {
+    const s = setup({ 'W/a.md': 'x' }, { r1: rm('Wiki', 'W', 'F1') });
+    s.save.mockRejectedValue(new Error('x'));
+    expect((await s.guard.claim('r1', 'W')).ok).toBe(false);
+    expect('W/.pubobs' in s.v.files).toBe(false);
+    expect(s.settings.repoMappings.r1).toEqual(rm('Wiki', 'W', 'F1'));
+  });
+
   it('removes the old marker only after settings are saved', async () => {
     const s = setup(
       { 'Old/.pubobs': mkText(mk('r1', 'F1', 'Wiki')), 'New/b.md': 'y' },

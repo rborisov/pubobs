@@ -84,7 +84,9 @@ export class FolderGuard {
     const folderId = check.adopt?.folder_id
       ?? (oldPath === path && oldId ? oldId : newFolderId());
     const marker: Marker = { v: 1, repo_id: repoId, folder_id: folderId, repo_name: mapping.repoName };
+    let created = false;
     try {
+      created = !(await this.fs.exists(markerPath(path)));
       await this.fs.write(markerPath(path), serializeMarker(marker));
     } catch (e) {
       this.invalidate();
@@ -101,8 +103,8 @@ export class FolderGuard {
     } catch (e) {
       mapping.vaultFolder = prevFolder;
       if (prevId === undefined) delete mapping.folderId; else mapping.folderId = prevId;
-      // Only remove a marker this call created, never an adopted pre-existing one.
-      if (!check.adopt) await this.removeMarkerIfOurs(path, folderId);
+      // Only remove a marker this call created, never one that already existed.
+      if (created) await this.removeMarkerIfOurs(path, folderId);
       this.invalidate();
       return { ok: false, reason: `Could not save settings: ${(e as Error)?.message ?? e}` };
     }
