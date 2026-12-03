@@ -474,7 +474,7 @@ durability and backups.
 
 Download `main.js` and `manifest.json` from the [latest release](https://github.com/rborisov/pubobs/releases/latest) and copy them to `.obsidian/plugins/pubobs/` in your vault.
 
-Plugin **0.4.1** also works with backends that predate native storage, for
+Plugin **0.4.0 and newer** also works with backends that predate native storage, for
 git-remote repos: it sends the new per-file version fields only in a form
 older servers accept (deletions carry versions only for native repos).
 
@@ -492,11 +492,17 @@ rather than by path:
 - **Copies pause sync.** If you copy a synced folder, the copy carries the
   same marker, so sync pauses and asks which folder is the real one. Open the
   plugin settings and choose **Use this folder** for the one that should stay
-  synced.
+  synced; it asks for confirmation and removes only the other folder's
+  `.pubobs` marker, never notes. A copy placed inside a synced folder counts
+  too and pauses sync the same way.
+- **Moves.** A synced folder moved to the vault root is not followed
+  automatically; pick the folder again in settings.
 - **No nesting.** Choosing a folder that is inside, or contains, another
   synced folder is refused.
-- **Second device.** A second device opening the same vault adopts the
-  existing markers automatically; no extra setup is needed.
+- **Second device.** Markers are adopted automatically when your sync tool
+  copies hidden files (e.g. iCloud, Syncthing, rsync). Obsidian Sync does not
+  sync dot-files; in that case each device claims its own marker and they
+  converge via the plugin settings.
 - **Notes are safe.** Marker repair only ever writes the `.pubobs` file. It
   never reads, changes or deletes your notes.
 

@@ -3,6 +3,7 @@ import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
 import { FolderGuard } from './folderguard';
+import { coalesce } from './coalesce';
 import type { MarkerFS } from './folders';
 import { PubObsSettingTab } from './settings';
 import { DEFAULT_SETTINGS } from './types';
@@ -31,28 +32,38 @@ export default class PubObsPlugin extends Plugin {
     );
     this.syncManager = new SyncManager(this.app, this.client, this.settings, () => this.saveSettings(), this.folderGuard);
 
-    this.app.workspace.onLayoutReady(async () => {
+    const reconcile = coalesce(async () => {
       try {
-        await this.folderGuard.bootstrap();
         await this.folderGuard.reconcileAll();
       } catch (e: unknown) {
         new Notice(`PubObs: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
       }
     });
 
-    // Only folder changes can move or remove a marker; note edits are ignored.
-    const onFolderEvent = (file: TAbstractFile) => {
-      if (!(file instanceof TFolder) && 'extension' in file) return;
-      this.folderGuard.invalidate();
-      if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
-      this.reconcileTimer = setTimeout(() => {
-        this.reconcileTimer = null;
-        void this.folderGuard.reconcileAll();
-      }, 1000);
-    };
-    this.registerEvent(this.app.vault.on('rename', onFolderEvent));
-    this.registerEvent(this.app.vault.on('delete', onFolderEvent));
-    this.registerEvent(this.app.vault.on('create', onFolderEvent));
+    this.app.workspace.onLayoutReady(async () => {
+      // Registered only now: Obsidian fires a create event per existing file
+      // while the vault loads, which must not trigger a reconcile each.
+      // Only folder changes can move or remove a marker; note edits are ignored.
+      const onFolderEvent = (file: TAbstractFile) => {
+        if (!(file instanceof TFolder) && 'extension' in file) return;
+        this.folderGuard.invalidate();
+        if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+        this.reconcileTimer = setTimeout(() => {
+          this.reconcileTimer = null;
+          void reconcile();
+        }, 1000);
+      };
+      this.registerEvent(this.app.vault.on('rename', onFolderEvent));
+      this.registerEvent(this.app.vault.on('delete', onFolderEvent));
+      this.registerEvent(this.app.vault.on('create', onFolderEvent));
+
+      try {
+        await this.folderGuard.bootstrap();
+      } catch (e: unknown) {
+        new Notice(`PubObs: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
+      }
+      await reconcile();
+    });
 
     this.registerObsidianProtocolHandler('pubobs-callback', async params => {
       await this.authFlow.handleCallback(

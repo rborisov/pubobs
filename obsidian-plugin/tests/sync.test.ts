@@ -532,6 +532,25 @@ describe('SyncManager.syncRepo', () => {
       expect(notices().some(n => n.includes('"Test" not synced') && n.includes('disk exploded'))).toBe(true);
     });
 
+    test('syncRepo stops before any request when the guard leaves the folder empty', async () => {
+      const app = makeMockApp();
+      const client = makeMockClient();
+      const settings = makeSettings();
+      const guard = {
+        verify: jest.fn().mockImplementation(async () => {
+          settings.repoMappings['repo-1'].vaultFolder = '';
+          return { ok: true };
+        }),
+      };
+      const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
+
+      await manager.syncRepo('repo-1');
+
+      expect(client.listFiles).not.toHaveBeenCalled();
+      expect(client.sync).not.toHaveBeenCalled();
+      expect(notices().some(n => n.includes('set the vault folder'))).toBe(true);
+    });
+
     test('syncRepo proceeds when the guard allows, using the re-read folder', async () => {
       const app = makeMockApp();
       const client = makeMockClient([{ path: 'notes/foo.md', content: '# Foo', sha: 'abc' }]);

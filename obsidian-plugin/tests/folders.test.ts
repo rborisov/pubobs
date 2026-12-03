@@ -147,8 +147,33 @@ describe('decideSync', () => {
     expect(decideSync('r1', map(P), [here, fm('Notes', mk('o', 'G'))], true).kind).toBe('blocked');
     expect(decideSync('r1', map(P), [here, fm(P + '/deep', mk('o', 'G'))], true).kind).toBe('blocked');
   });
-  it('blocked when P holds a different folder_id', () => {
-    expect(decideSync('r1', map(P), [fm(P, mk('o', 'G'))], true).kind).toBe('blocked');
+  it('blocked when P holds a different repo marker', () => {
+    const d = decideSync('r1', map(P), [fm(P, mk('o', 'G', 'Other'))], true);
+    expect(d.kind).toBe('blocked');
+    if (d.kind === 'blocked') expect(d.reason).toMatch(/\.pubobs/);
+  });
+  it('rewrites a same-repo marker with a foreign folder_id when no marker carries F', () => {
+    expect(decideSync('r1', map(P), [fm(P, mk('r1', 'G'))], true)).toEqual({ kind: 'ok', rewrite: true });
+  });
+  it('blocks a same-repo foreign-id marker at P when F lives elsewhere', () => {
+    expect(decideSync('r1', map(P), [fm(P, mk('r1', 'G')), fm('Copy', mk('r1', 'F'))], true).kind).toBe('blocked');
+  });
+  it('blocks with duplicates when a copy exists next to a valid marker at P', () => {
+    const d = decideSync('r1', map(P), [fm(P, mk('r1', 'F')), fm('Copy', mk('r1', 'F'))], true);
+    expect(d.kind).toBe('blocked');
+    if (d.kind === 'blocked') expect(d.duplicates).toEqual([P, 'Copy']);
+  });
+  it('blocks a copy nested inside the synced folder', () => {
+    const d = decideSync('r1', map(P), [fm(P, mk('r1', 'F')), fm(P + '/Backup', mk('r1', 'F'))], true);
+    expect(d.kind).toBe('blocked');
+  });
+  it('does not move when P still exists and the marker is elsewhere', () => {
+    expect(decideSync('r1', map(P), [fm('New/Q', mk('r1', 'F'))], true).kind).toBe('blocked');
+  });
+  it('never moves to the vault root', () => {
+    const d = decideSync('r1', map(P), [fm('', mk('r1', 'F'))], false);
+    expect(d.kind).toBe('blocked');
+    if (d.kind === 'blocked') expect(d.reason).toMatch(/vault root/);
   });
   it('unrelated markers do not block', () => {
     expect(decideSync('r1', map(P), [fm(P, mk('r1', 'F')), fm('Other', mk('o', 'G'))], true).kind).toBe('ok');

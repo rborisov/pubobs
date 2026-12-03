@@ -17,6 +17,7 @@ const markerPath = (dir: string) => (dir ? `${dir}/${MARKER_NAME}` : MARKER_NAME
  */
 export class FolderGuard {
   private cache: { at: number; found: Promise<FoundMarker[]> } | null = null;
+  private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
     private fs: MarkerFS,
@@ -26,6 +27,13 @@ export class FolderGuard {
     private notify: (msg: string) => void,
     private now: () => number = Date.now,
   ) {}
+
+  /** Serialise everything that writes markers or saves settings. */
+  private lock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(fn, fn);
+    this.tail = run.catch(() => {});
+    return run;
+  }
 
   /** Marker scan, shared by callers within 5 s; never older than that. */
   scan(): Promise<FoundMarker[]> {
@@ -69,11 +77,27 @@ export class FolderGuard {
     } catch { /* leave it */ }
   }
 
-  async claim(repoId: string, folder: string): Promise<Result> {
+  claim(repoId: string, folder: string): Promise<Result> {
+    return this.lock(() => this.claimUnlocked(repoId, folder));
+  }
+
+  private async claimUnlocked(repoId: string, folder: string): Promise<Result> {
     const mapping = this.settings.repoMappings[repoId];
     if (!mapping) return { ok: false, reason: 'Unknown repository.' };
     const path = norm(folder);
     if (!path) return { ok: false, reason: 'Pick a folder inside the vault.' };
+
+    try {
+      if (this.fs.stat) {
+        const st = await this.fs.stat(path);
+        if (!st) return { ok: false, reason: 'folder does not exist' };
+        if (st.type !== 'folder') return { ok: false, reason: 'Pick a folder, not a file.' };
+      } else if (!(await this.fs.exists(path))) {
+        return { ok: false, reason: 'folder does not exist' };
+      }
+    } catch (e) {
+      return { ok: false, reason: `Could not check the folder: ${(e as Error)?.message ?? e}` };
+    }
 
     const found = await this.fresh();
     const check = checkCandidate(path, found, this.settings.repoMappings, repoId);
@@ -114,11 +138,15 @@ export class FolderGuard {
     return { ok: true };
   }
 
-  async verify(repoId: string): Promise<Result> {
+  verify(repoId: string): Promise<Result> {
+    return this.lock(() => this.verifyUnlocked(repoId));
+  }
+
+  private async verifyUnlocked(repoId: string): Promise<Result> {
     const mapping = this.settings.repoMappings[repoId];
     const P = mapping ? norm(mapping.vaultFolder) : '';
     if (!mapping || !P) return { ok: false, reason: 'No folder is mapped for this repository.' };
-    if (!mapping.folderId) return this.claim(repoId, P);
+    if (!mapping.folderId) return this.claimUnlocked(repoId, P);
 
     const found = await this.scan();
     const decision = decideSync(repoId, mapping as typeof mapping & { folderId: string }, found, await this.fs.exists(P));
@@ -150,7 +178,11 @@ export class FolderGuard {
     this.invalidate();
   }
 
-  async release(repoId: string): Promise<void> {
+  release(repoId: string): Promise<void> {
+    return this.lock(() => this.releaseUnlocked(repoId));
+  }
+
+  private async releaseUnlocked(repoId: string): Promise<void> {
     const mapping = this.settings.repoMappings[repoId];
     if (!mapping) return;
     const P = norm(mapping.vaultFolder);
@@ -162,12 +194,17 @@ export class FolderGuard {
   }
 
   /** Adopt folder + folder_id for unmapped repos that have exactly one marker. */
-  async bootstrap(): Promise<string[]> {
+  bootstrap(): Promise<string[]> {
+    return this.lock(() => this.bootstrapUnlocked());
+  }
+
+  private async bootstrapUnlocked(): Promise<string[]> {
     const found = await this.scan();
     const adopted: string[] = [];
     for (const [repoId, mapping] of Object.entries(this.settings.repoMappings)) {
       if (norm(mapping.vaultFolder)) continue;
-      const mine = found.filter(f => f.marker.repo_id === repoId);
+      // A root marker would make the whole vault the synced folder: never adopt it.
+      const mine = found.filter(f => f.marker.repo_id === repoId && f.path !== '');
       if (mine.length !== 1) continue;
       mapping.vaultFolder = mine[0].path;
       mapping.folderId = mine[0].marker.folder_id;
@@ -177,11 +214,15 @@ export class FolderGuard {
     return adopted;
   }
 
-  async reconcileAll(): Promise<void> {
+  reconcileAll(): Promise<void> {
+    return this.lock(() => this.reconcileAllUnlocked());
+  }
+
+  private async reconcileAllUnlocked(): Promise<void> {
     for (const [repoId, mapping] of Object.entries(this.settings.repoMappings)) {
       if (!norm(mapping.vaultFolder)) continue;
       try {
-        const r = await this.verify(repoId);
+        const r = await this.verifyUnlocked(repoId);
         if (!r.ok) this.notify(`"${mapping.repoName}": ${r.reason}`);
       } catch (e) {
         this.notify(`"${mapping.repoName}": ${(e as Error)?.message ?? e}`);
@@ -201,7 +242,11 @@ export class FolderGuard {
     return out;
   }
 
-  async resolveDuplicate(repoId: string, keepPath: string): Promise<void> {
+  resolveDuplicate(repoId: string, keepPath: string): Promise<void> {
+    return this.lock(() => this.resolveDuplicateUnlocked(repoId, keepPath));
+  }
+
+  private async resolveDuplicateUnlocked(repoId: string, keepPath: string): Promise<void> {
     const mapping = this.settings.repoMappings[repoId];
     const F = mapping?.folderId;
     if (!mapping || !F) throw new Error('Repository has no folder identity.');

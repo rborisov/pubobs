@@ -12,6 +12,8 @@ export interface MarkerFS {
   read(p: string): Promise<string>;
   write(p: string, data: string): Promise<void>;
   remove(p: string): Promise<void>;
+  /** Optional (Obsidian's adapter has it): used to tell a folder from a file. */
+  stat?(p: string): Promise<{ type: string } | null>;
 }
 
 export function parseMarker(text: string): Marker | null {
@@ -91,10 +93,10 @@ export function checkCandidate(
   for (const f of found) {
     if (pathRelation(candidate, f.path) === 'apart') continue;
     if (f.marker.repo_id !== selfRepoId) {
-      return { ok: false, reason: `Overlaps a folder marked for "${f.marker.repo_name}" (${f.path || '/'}).` };
+      return { ok: false, reason: `Overlaps a folder already synced to repo "${f.marker.repo_name}" (${f.path || '/'}; a hidden .pubobs file in that folder marks it).` };
     }
     if (pathRelation(candidate, f.path) !== 'same') {
-      return { ok: false, reason: `Overlaps another marker of this repo (${f.path || '/'}).` };
+      return { ok: false, reason: `Overlaps another marker of this repo (${f.path || '/'}; a hidden .pubobs file marks it).` };
     }
     adopt = f.marker;
   }
@@ -115,35 +117,72 @@ export function decideSync(
 ): SyncDecision {
   const P = norm(mapping.vaultFolder);
   const F = mapping.folderId;
+  // Any marker nested above or below the target (other than the one at the
+  // target itself) breaks the one-marker-per-synced-tree rule, even a copy.
   const nestedBlock = (target: string): SyncDecision | null => {
-    const other = found.find(f => f.marker.folder_id !== F && pathRelation(f.path, target) !== 'apart');
+    const other = found.find(f => f.path !== target && pathRelation(f.path, target) !== 'apart');
     return other
-      ? { kind: 'blocked', reason: `Another synced folder marker overlaps this folder (${other.path || '/'}).` }
+      ? { kind: 'blocked', reason: `Another folder marker (a hidden .pubobs file in ${other.path || 'the vault root'}) overlaps this folder.` }
       : null;
   };
 
   const here = found.find(f => f.path === P);
+  const withF = found.filter(f => f.marker.folder_id === F);
+
   if (here && here.marker.folder_id === F) {
+    const others = withF.filter(f => f.path !== P);
+    if (others.length > 0) {
+      return {
+        kind: 'blocked',
+        reason: 'Folder was copied: the same hidden .pubobs marker exists in several folders.',
+        duplicates: [P, ...others.map(f => f.path)],
+      };
+    }
     const blocked = nestedBlock(P);
     if (blocked) return blocked;
     const rewrite = here.marker.repo_id !== repoId || here.marker.repo_name !== mapping.repoName;
     return { kind: 'ok', rewrite };
   }
 
-  const matches = found.filter(f => f.marker.folder_id === F);
-  if (matches.length === 0) {
-    if (here) return { kind: 'blocked', reason: 'Folder belongs to another sync.' };
+  if (here) {
+    if (here.marker.repo_id !== repoId) {
+      return {
+        kind: 'blocked',
+        reason: `Folder is already synced to repo "${here.marker.repo_name}" (a hidden .pubobs file in that folder marks it).`,
+      };
+    }
+    if (withF.length > 0) {
+      return {
+        kind: 'blocked',
+        reason: 'The hidden .pubobs marker in this folder does not match the saved folder identity, and a copy carrying it exists elsewhere.',
+      };
+    }
+    // Same repo, no marker carries our id: another device claimed it; settings win.
+    return nestedBlock(P) ?? { kind: 'ok', rewrite: true };
+  }
+
+  if (withF.length === 0) {
     if (!folderExists) return { kind: 'blocked', reason: 'Folder missing, pick a folder in settings.' };
     return nestedBlock(P) ?? { kind: 'restore' };
   }
-  if (matches.length === 1) {
-    const to = matches[0].path;
+  if (folderExists) {
+    return {
+      kind: 'blocked',
+      reason: `This folder is not marked, but a copy of its hidden .pubobs marker exists in ${withF.map(f => f.path || 'the vault root').join(', ')}.`,
+      ...(withF.length > 1 ? { duplicates: withF.map(f => f.path) } : {}),
+    };
+  }
+  if (withF.length === 1) {
+    const to = withF[0].path;
+    if (to === '') {
+      return { kind: 'blocked', reason: 'Marker found at the vault root; a synced folder cannot be the whole vault.' };
+    }
     return nestedBlock(to) ?? { kind: 'moved', to };
   }
   return {
     kind: 'blocked',
-    reason: 'Folder was copied: the same marker exists in several folders.',
-    duplicates: matches.map(m => m.path),
+    reason: 'Folder was copied: the same hidden .pubobs marker exists in several folders.',
+    duplicates: withF.map(m => m.path),
   };
 }
 

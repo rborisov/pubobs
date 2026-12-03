@@ -355,8 +355,8 @@ describe('reconcileAll resilience', () => {
       { 'A/.pubobs': mkText(mk('r1', 'F1', 'W1')), 'B/.pubobs': mkText(mk('r2', 'F2', 'W2')) },
       { r1: rm('W1', 'A', 'F1'), r2: rm('W2', 'B', 'F2') },
     );
-    const real = s.guard.verify.bind(s.guard);
-    const spy = jest.spyOn(s.guard, 'verify').mockImplementation(async (id: string) => {
+    const real = (s.guard as any).verifyUnlocked.bind(s.guard);
+    const spy = jest.spyOn(s.guard as any, 'verifyUnlocked').mockImplementation(async (id: string) => {
       if (id === 'r1') throw new Error('boom');
       return real(id);
     });
@@ -380,5 +380,92 @@ describe('resolveDuplicate', () => {
     expect(s.v.files['A/a.md']).toBe('x');
     expect(s.settings.repoMappings.r1.vaultFolder).toBe('B');
     expect(s.upsert).toHaveBeenCalledWith('r1', 'B', '');
+  });
+});
+
+describe('final review fixes', () => {
+  it('claim refuses a missing path with no side effects', async () => {
+    const s = setup({}, { r1: rm('Wiki', '') });
+    expect(await s.guard.claim('r1', 'Nowhere')).toEqual({ ok: false, reason: 'folder does not exist' });
+    expect(s.v.files).toEqual({});
+    expect(s.save).not.toHaveBeenCalled();
+    expect(s.upsert).not.toHaveBeenCalled();
+  });
+
+  it('claim refuses a path that is a file when stat is available', async () => {
+    const s = setup({ 'a.md': 'x' }, { r1: rm('Wiki', '') });
+    (s.v.fs as any).stat = async (p: string) => (p === 'a.md' ? { type: 'file' } : null);
+    const r = await s.guard.claim('r1', 'a.md');
+    expect(r.ok).toBe(false);
+    expect(s.v.files['a.md/.pubobs']).toBeUndefined();
+  });
+
+  it('bootstrap skips a root marker', async () => {
+    const s = setup({ '.pubobs': mkText(mk('r1', 'F1')) }, { r1: rm('Wiki', '') });
+    expect(await s.guard.bootstrap()).toEqual([]);
+    expect(s.settings.repoMappings.r1.vaultFolder).toBe('');
+  });
+
+  it('verify does not follow a move to the vault root', async () => {
+    const s = setup({ '.pubobs': mkText(mk('r1', 'F1')), 'a.md': 'x' }, { r1: rm('Wiki', 'Gone', 'F1') });
+    const r = await s.guard.verify('r1');
+    expect(r.ok).toBe(false);
+    expect(s.settings.repoMappings.r1.vaultFolder).toBe('Gone');
+  });
+
+  it('verify blocks a copy next to a valid marker', async () => {
+    const s = setup(
+      { 'A/.pubobs': mkText(mk('r1', 'F1', 'Wiki')), 'B/.pubobs': mkText(mk('r1', 'F1', 'Wiki')) },
+      { r1: rm('Wiki', 'A', 'F1') },
+    );
+    expect((await s.guard.verify('r1')).ok).toBe(false);
+    expect(await s.guard.conflicts()).toEqual({ r1: ['A', 'B'] });
+    await s.guard.resolveDuplicate('r1', 'A');
+    expect('B/.pubobs' in s.v.files).toBe(false);
+    expect((await s.guard.verify('r1')).ok).toBe(true);
+  });
+
+  it('verify rewrites a same-repo marker carrying a foreign folder_id', async () => {
+    const s = setup({ 'A/.pubobs': mkText(mk('r1', 'G', 'Wiki')) }, { r1: rm('Wiki', 'A', 'F1') });
+    expect(await s.guard.verify('r1')).toEqual({ ok: true });
+    expect(parseMarker(s.v.files['A/.pubobs'])!.folder_id).toBe('F1');
+  });
+
+  it('verify blocks a marker of a different repo at P', async () => {
+    const s = setup({ 'A/.pubobs': mkText(mk('r2', 'G', 'Other')) }, { r1: rm('Wiki', 'A', 'F1') });
+    expect((await s.guard.verify('r1')).ok).toBe(false);
+    expect(parseMarker(s.v.files['A/.pubobs'])!.folder_id).toBe('G');
+  });
+
+  it('two concurrent verifies on a legacy mapping yield one folder id', async () => {
+    const s = setup({ 'L/a.md': 'x' }, { r1: rm('Wiki', 'L') });
+    const slowWrite = s.v.fs.write;
+    s.v.fs.write = async (p, d) => { await new Promise(r => setTimeout(r, 5)); return slowWrite(p, d); };
+    const [a, b] = await Promise.all([s.guard.verify('r1'), s.guard.verify('r1')]);
+    expect(a.ok && b.ok).toBe(true);
+    expect(parseMarker(s.v.files['L/.pubobs'])!.folder_id).toBe(s.settings.repoMappings.r1.folderId);
+  });
+
+  it('concurrent claims do not interleave', async () => {
+    const s = setup({ 'A/x.md': '1', 'B/y.md': '2' }, { r1: rm('One', ''), r2: rm('Two', '') });
+    const events: string[] = [];
+    const w = s.v.fs.write;
+    s.v.fs.write = async (p, d) => { events.push('w ' + p); await new Promise(r => setTimeout(r, 5)); return w(p, d); };
+    s.save.mockImplementation(async () => { events.push('save'); await new Promise(r => setTimeout(r, 5)); });
+    await Promise.all([s.guard.claim('r1', 'A'), s.guard.claim('r2', 'B')]);
+    expect(events).toEqual(['w A/.pubobs', 'save', 'w B/.pubobs', 'save']);
+  });
+
+  it('lock is released after a throw', async () => {
+    const s = setup({ 'A/x.md': '1' }, { r1: rm('One', '') });
+    s.save.mockRejectedValueOnce(new Error('boom'));
+    expect((await s.guard.claim('r1', 'A')).ok).toBe(false);
+    expect(await s.guard.claim('r1', 'A')).toEqual({ ok: true });
+  });
+
+  it('reconcileAll (which verifies internally) does not deadlock', async () => {
+    const s = setup({ 'L/a.md': 'x' }, { r1: rm('Wiki', 'L') });
+    await s.guard.reconcileAll();
+    expect(s.settings.repoMappings.r1.folderId).toBeTruthy();
   });
 });

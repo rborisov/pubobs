@@ -161,7 +161,11 @@ export class SyncManager {
     }
 
     // Read after the guard: verify may have repointed the folder (a move).
-    const { vaultFolder, subfolder } = mapping;
+    const { vaultFolder, subfolder } = this.settings.repoMappings[repoId] ?? mapping;
+    if (!vaultFolder) {
+      new Notice(`PubObs: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
+      return;
+    }
 
     // ── Pull phase ──────────────────────────────────────────────────────────────
     const notice = new Notice('PubObs: checking for remote changes…', 0);
