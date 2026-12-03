@@ -1,7 +1,8 @@
-import { App, PluginSettingTab, Setting, Notice, AbstractInputSuggest, TFolder } from 'obsidian';
+import { App, PluginSettingTab, Setting, Notice, AbstractInputSuggest, TFolder, Modal } from 'obsidian';
 import type PubObsPlugin from './main';
 import type { RepoInfo } from './types';
 import { showsGitCredentialUI } from './versioning';
+import { describeFolderChange } from './folders';
 
 class FolderSuggest extends AbstractInputSuggest<TFolder> {
   constructor(app: App, inputEl: HTMLInputElement) {
@@ -22,6 +23,26 @@ class FolderSuggest extends AbstractInputSuggest<TFolder> {
   selectSuggestion(folder: TFolder): void {
     this.setValue(folder.path);
     this.close();
+  }
+}
+
+class ConfirmModal extends Modal {
+  constructor(app: App, private message: string, private onConfirm: () => void) {
+    super(app);
+  }
+
+  onOpen(): void {
+    this.contentEl.createEl('p', { text: this.message });
+    new Setting(this.contentEl)
+      .addButton(b => b.setButtonText('Cancel').onClick(() => this.close()))
+      .addButton(b => b.setButtonText('Remove marker').setWarning().onClick(() => {
+        this.close();
+        this.onConfirm();
+      }));
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
   }
 }
 
@@ -94,28 +115,50 @@ export class PubObsSettingTab extends PluginSettingTab {
       containerEl.createEl('h3', { text: 'Repo mappings' });
 
       for (const [repoId, mapping] of Object.entries(this.plugin.settings.repoMappings)) {
-        const save = async (value: string) => {
-          this.plugin.settings.repoMappings[repoId].vaultFolder = value;
-          await this.plugin.saveSettings();
-          await this.plugin.client
-            .upsertFolderMapping(repoId, value, mapping.subfolder)
-            .catch(() => {});
+        // Commit only on Enter, blur, or a picker selection — never per
+        // keystroke, so a half-typed path is never claimed (marker written).
+        let setField: (v: string) => void = () => {};
+        const commit = async (raw: string) => {
+          const next = raw.trim();
+          const prev = this.plugin.settings.repoMappings[repoId]?.vaultFolder ?? '';
+          const change = describeFolderChange(prev, next);
+          if (change === 'noop') return;
+          if (change === 'release') {
+            await this.plugin.folderGuard.release(repoId);
+            setField('');
+            return;
+          }
+          const r = await this.plugin.folderGuard.claim(repoId, next);
+          if (!r.ok) {
+            new Notice(r.reason, 8000);
+            setField(prev);
+          }
         };
 
         new Setting(containerEl)
           .setName(mapping.repoName)
           .setDesc(`Repo ID: ${repoId}`)
           .addText(text => {
+            setField = v => text.setValue(v);
             text
               .setPlaceholder('Select vault folder…')
-              .setValue(mapping.vaultFolder)
-              .onChange(async v => save(v.trim()));
+              .setValue(mapping.vaultFolder);
+            text.inputEl.addEventListener('blur', () => { void commit(text.inputEl.value); });
+            text.inputEl.addEventListener('keydown', (e: KeyboardEvent) => {
+              if (e.key === 'Enter') { e.preventDefault(); text.inputEl.blur(); }
+            });
 
             const suggest = new FolderSuggest(this.app, text.inputEl);
-            suggest.onSelect(async (folder) => save(folder.path));
+            suggest.onSelect(async (folder) => {
+              text.setValue(folder.path);
+              await commit(folder.path);
+            });
           });
-
       }
+
+      // Duplicate-marker conflicts (async scan) render into a placeholder.
+      const conflictsEl = containerEl.createDiv();
+      void this.renderConflicts(conflictsEl);
 
       // Git credentials (git-backed repos only) are grouped by git provider
       // (host), not by repo: one token typically covers every repo on the
@@ -141,6 +184,41 @@ export class PubObsSettingTab extends PluginSettingTab {
           }
         })
       );
+  }
+
+  private async renderConflicts(el: HTMLElement): Promise<void> {
+    el.empty();
+    let conflicts: Record<string, string[]>;
+    try {
+      conflicts = await this.plugin.folderGuard.conflicts();
+    } catch {
+      return;
+    }
+    for (const [repoId, paths] of Object.entries(conflicts)) {
+      const name = this.plugin.settings.repoMappings[repoId]?.repoName ?? repoId;
+      el.createEl('p', {
+        text: `"${name}": the same PubObs marker exists in several folders: ${paths.join(', ')}. Sync is paused until you pick one.`,
+        cls: 'mod-warning',
+      });
+      for (const path of paths) {
+        new Setting(el).setName(path).addButton(btn =>
+          btn.setButtonText('Use this folder').onClick(() => {
+            new ConfirmModal(
+              this.app,
+              'Remove the PubObs marker from the other folder(s)? Notes are not touched.',
+              async () => {
+                try {
+                  await this.plugin.folderGuard.resolveDuplicate(repoId, path);
+                } catch (e: unknown) {
+                  new Notice('Failed: ' + (e instanceof Error ? e.message : String(e)), 8000);
+                }
+                this.display();
+              },
+            ).open();
+          }),
+        );
+      }
+    }
   }
 
   // Render one credential entry per git provider (host), covering every
