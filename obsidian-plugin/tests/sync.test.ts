@@ -2195,3 +2195,90 @@ describe('stored form of a note', () => {
     expect(stripPluginBlock(stored)).toBe(local);
   });
 });
+
+describe('syncing one file', () => {
+  function world() {
+    const { TFile } = jest.requireMock('obsidian');
+    const disk: Record<string, string> = { 'P/a.md': 'a edited', 'P/b.md': 'b edited', 'P/d.csv': 'x,y' };
+    const file = (path: string) => Object.assign(new TFile(), {
+      path, basename: path.split('/').pop()!.split('.')[0], extension: path.split('.').pop(),
+    });
+    const app: any = {
+      vault: {
+        getFiles: () => Object.keys(disk).map(file),
+        getAbstractFileByPath: (p: string) => (p in disk ? file(p) : null),
+        read: async (f: any) => disk[f.path],
+        modify: jest.fn(async (f: any, t: string) => { disk[f.path] = t; }),
+        create: jest.fn(async (p: string, t: string) => { disk[p] = t; }),
+        createFolder: jest.fn(async () => {}),
+        readBinary: async () => new ArrayBuffer(0),
+      },
+      metadataCache: { getFileCache: () => ({ frontmatter: {} }) },
+      plugins: { manifests: {} },
+    };
+    const client: any = {
+      listFiles: jest.fn(async () => [{ path: 'new.md', content: 'from server', sha: 's-new' }]),
+      listDataFiles: jest.fn(async () => ({ files: [{ path: 'other.csv', content: 'z', sha: 's-other' }], skipped: [] })),
+      getNoteKey: async () => 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      sync: jest.fn(async () => ({ seq: 1 })),
+      listRepos: async () => [],
+    };
+    const settings: any = {
+      repoMappings: { r: { repoName: 'P', vaultFolder: 'P', subfolder: '', contentBackend: 'native' } },
+      // b.md has an unpushed edit; gone.md was deleted here.
+      syncHashes: { r: { 'b.md': 'old-b', 'gone.md': 'old-gone' } },
+      pullSHAs: { r: { 'gone.md': 's-gone' } },
+      noteKeys: {},
+      dataFileExtensions: 'csv',
+      dataFileMaxMB: 5,
+    };
+    const manager = new SyncManager(app, client, settings, async () => {});
+    return { app, client, settings, manager, disk };
+  }
+
+  it('sends that note only, and deletes and pulls nothing else', async () => {
+    const w = world();
+    await w.manager.syncRepo('r', { only: 'a.md' });
+
+    const payload = w.client.sync.mock.calls[0][1];
+    expect(payload.files.map((f: any) => f.path)).toEqual(['a.md']);
+    expect(payload.data_files).toEqual([]);
+    expect(payload.deleted_paths).toEqual([]);
+    expect(w.disk['P/new.md']).toBeUndefined();
+    expect(w.disk['P/other.csv']).toBeUndefined();
+    expect(w.settings.syncHashes.r).toEqual({
+      'a.md': fnv1aForTest('a edited'), 'b.md': 'old-b', 'gone.md': 'old-gone',
+    });
+  });
+
+  it('sends a data file on its own', async () => {
+    const w = world();
+    await w.manager.syncRepo('r', { only: 'd.csv' });
+    const payload = w.client.sync.mock.calls[0][1];
+    expect(payload.files).toEqual([]);
+    expect(payload.data_files.map((d: any) => d.path)).toEqual(['d.csv']);
+  });
+
+  it('pulls the newer server copy of that note', async () => {
+    const w = world();
+    w.disk['P/a.md'] = 'a';
+    w.settings.syncHashes.r['a.md'] = fnv1aForTest('a');
+    w.settings.pullSHAs.r['a.md'] = 's-a1';
+    w.client.listFiles.mockResolvedValue([{ path: 'a.md', content: 'a from server', sha: 's-a2' }]);
+    await w.manager.syncRepo('r', { only: 'a.md' });
+    expect(w.disk['P/a.md']).toBe('a from server');
+  });
+
+  it('runs syncs of one project one after another', async () => {
+    const w = world();
+    let release!: () => void;
+    w.client.sync.mockImplementationOnce(() => new Promise(res => { release = () => res({ seq: 1 }); }));
+    const first = w.manager.syncRepo('r', { only: 'a.md' });
+    const second = w.manager.syncRepo('r', { only: 'd.csv' });
+    for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+    expect(w.client.sync).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second]);
+    expect(Object.keys(w.settings.syncHashes.r).sort()).toEqual(['a.md', 'b.md', 'd.csv', 'gone.md']);
+  });
+});

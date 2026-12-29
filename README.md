@@ -396,6 +396,14 @@ The per-repo endpoint is `POST /api/admin/repos/{id}/migrate-native` with
   in the restored version keep their entries and renders in the web reader
   (they are not pruned in v1).
 
+### The file menu
+
+Right-click a file in a project folder (or open a note's **⋯** menu) for
+**Sync file**, **Sync project**, **Copy share link** and **File history**.
+**Sync file** pulls and pushes that file only and never deletes anything.
+The share link appears once a note has been synced, and history for projects
+stored in PubObs.
+
 ### File history and rebuilding it
 
 The Obsidian plugin's **Show file history** command lists the versions in which

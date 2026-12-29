@@ -146,19 +146,30 @@ export class SyncManager {
     private guard?: FolderGuard,
   ) {}
 
-  async syncRepo(repoId: string, opts?: { force?: boolean }): Promise<void> {
+  // Per project: the last sync started, which the next one waits for.
+  private running = new Map<string, Promise<void>>();
+
+  /** `only` limits the sync to one repo path: nothing else is read, sent or deleted. */
+  async syncRepo(repoId: string, opts?: { force?: boolean; only?: string }): Promise<void> {
     // A sync writes its state back by path when it ends, so the folder must
     // not change under it.
     const done = this.guard?.hold(repoId);
     try {
-      await this.syncHeld(repoId, opts);
+      // Two syncs of one project would overwrite each other's saved state.
+      const run = (this.running.get(repoId) ?? Promise.resolve())
+        .catch(() => {})
+        .then(() => this.syncHeld(repoId, opts));
+      this.running.set(repoId, run);
+      await run;
     } finally {
       done?.();
     }
   }
 
-  private async syncHeld(repoId: string, opts?: { force?: boolean }): Promise<void> {
+  private async syncHeld(repoId: string, opts?: { force?: boolean; only?: string }): Promise<void> {
     const force = opts?.force ?? false;
+    const only = opts?.only;
+    const wanted = (path: string) => only === undefined || path === only;
     const mapping = this.settings.repoMappings[repoId];
     if (!mapping) throw new Error(`No folder mapping for repo ${repoId}`);
 
@@ -195,7 +206,7 @@ export class SyncManager {
     try {
       const remoteFiles = await this.client.listFiles(repoId);
       const storedPullSHAs: Record<string, string> = { ...(this.settings.pullSHAs[repoId] ?? {}) };
-      const noteFiles = remoteFiles.filter(f => f.path.endsWith('.md') && !f.path.startsWith('_pubobs/'));
+      const noteFiles = remoteFiles.filter(f => f.path.endsWith('.md') && !f.path.startsWith('_pubobs/') && wanted(f.path));
 
       const incompatible: IncompatibleNote[] = [];
       const toPull: typeof noteFiles = [];
@@ -218,7 +229,7 @@ export class SyncManager {
       // local file then goes out as new.
       const remotePaths = new Set(remoteFiles.map(f => f.path));
       for (const p of Object.keys(storedPullSHAs)) {
-        if (p.endsWith('.md') && !p.startsWith('_pubobs/') && !remotePaths.has(p)) {
+        if (p.endsWith('.md') && !p.startsWith('_pubobs/') && !remotePaths.has(p) && wanted(p)) {
           await this.forgetServerDeletedVer(repoId, p, storedPullSHAs, vaultFolder, subfolder);
         }
       }
@@ -344,11 +355,11 @@ export class SyncManager {
           const skippedData = new Set(skipped.map(s => s.path));
           for (const p of Object.keys(storedPullSHAs)) {
             if (p.endsWith('.md') || p.startsWith('_pubobs/') || !isDataFilePath(p, exts)) continue;
-            if (listedData.has(p) || skippedData.has(p)) continue;
+            if (listedData.has(p) || skippedData.has(p) || !wanted(p)) continue;
             await this.forgetServerDeletedVer(repoId, p, storedPullSHAs, vaultFolder, subfolder);
           }
 
-          for (const file of dataFiles) {
+          for (const file of dataFiles.filter(f => wanted(f.path))) {
             // Isolate each file: one file that fails to read/write must not
             // abort the rest of the loop (and, critically, must not skip the
             // saveSettings below — a file already written to disk needs its
@@ -413,9 +424,9 @@ export class SyncManager {
             }
           }
 
-          if (skipped.length > 0) {
-            const names = skipped.map(s => `${s.path} (${s.reason === 'too_large' ? 'too large' : 'not text'})`);
-            new Notice(`PubObs: ${skipped.length} data file(s) skipped — ${names.join(', ')}`, 10000);
+          if (skipped.some(s => wanted(s.path))) {
+            const names = skipped.filter(s => wanted(s.path)).map(s => `${s.path} (${s.reason === 'too_large' ? 'too large' : 'not text'})`);
+            new Notice(`PubObs: ${names.length} data file(s) skipped — ${names.join(', ')}`, 10000);
           }
 
           this.settings.pullSHAs[repoId] = storedPullSHAs;
@@ -478,7 +489,8 @@ export class SyncManager {
       .filter((f: TFile) => f.extension === 'md' && (vaultFolder === '' || f.path.startsWith(vaultFolder + '/')));
 
     const storedHashes: Record<string, string> = { ...(this.settings.syncHashes[repoId] ?? {}) };
-    const newHashes: Record<string, string> = {};
+    // A one-file sync changes that file's entry and keeps all the others.
+    const newHashes: Record<string, string> = only === undefined ? {} : { ...storedHashes };
     const currentRepoPaths = new Set<string>();
 
     notice.setMessage(`Checking ${vaultFiles.length} note(s)…`);
@@ -503,6 +515,7 @@ export class SyncManager {
       }
       const repoPath = subfolder ? `${subfolder.replace(/\/$/, '')}/${relative}` : relative;
       currentRepoPaths.add(repoPath);
+      if (!wanted(repoPath)) continue;
 
       try {
         const content = await this.app.vault.read(f);
@@ -571,6 +584,7 @@ export class SyncManager {
         }
         const repoPath = subfolder ? `${subfolder.replace(/\/$/, '')}/${relative}` : relative;
         currentRepoPaths.add(repoPath);
+        if (!wanted(repoPath)) continue;
 
         try {
           const content = await this.app.vault.read(f);
@@ -618,7 +632,8 @@ export class SyncManager {
     for (const p of Object.keys(this.settings.noteKeys?.[repoId] ?? {})) {
       knownPaths.add(p);
     }
-    const deletedPaths = [...knownPaths].filter(p => {
+    // A one-file sync never deletes: the other files were not looked at.
+    const deletedPaths = only !== undefined ? [] : [...knownPaths].filter(p => {
       if (currentRepoPaths.has(p)) return false;
       // A path this sync no longer enumerates is not a deletion. Narrowing or
       // clearing the data-file extension setting means "stop syncing these",

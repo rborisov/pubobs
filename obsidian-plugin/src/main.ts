@@ -1,6 +1,7 @@
 import { Plugin, Notice, TAbstractFile, TFile, TFolder } from 'obsidian';
 import { HISTORY_VIEW, HistoryView, canHaveHistory, openHistory } from './historyview';
 import { resolveHistoryTarget } from './history';
+import { fileMenu, type FileAction } from './filemenu';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
@@ -124,11 +125,21 @@ export default class PubObsPlugin extends Plugin {
     });
 
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
-      if (!(file instanceof TFile) || !canHaveHistory(file, this.settings)) return;
-      menu.addItem(item => item
-        .setTitle('Show file history')
-        .setIcon('history')
-        .onClick(() => this.showHistory(file)));
+      if (!(file instanceof TFile)) return;
+      const entries = fileMenu(file, this.settings);
+      if (!entries) return;
+      const { repoId, repoPath } = entries;
+      const items: Record<FileAction, [title: string, icon: string, run: () => void]> = {
+        'sync-file': ['Sync file', 'upload-cloud', () => void this.syncOne(repoId, { only: repoPath })],
+        'sync-project': ['Sync project', 'refresh-cw', () => void this.syncOne(repoId)],
+        share: ['Copy share link', 'link', () => void this.copyShareLinkForNote(repoId, repoPath)],
+        history: ['File history', 'history', () => this.showHistory(file)],
+      };
+      for (const action of entries.actions) {
+        const [title, icon, run] = items[action];
+        // One section, so Obsidian draws them as a block of their own.
+        menu.addItem(item => item.setSection('pubobs').setTitle(title).setIcon(icon).onClick(run));
+      }
     }));
 
     this.settingTab = new PubObsSettingTab(this.app, this);
@@ -146,12 +157,14 @@ export default class PubObsPlugin extends Plugin {
       new Notice('PubObs: no repos configured — open Settings to add one');
       return;
     }
-    for (const id of repoIds) {
-      try {
-        await this.syncManager.syncRepo(id, opts);
-      } catch (e: unknown) {
-        new Notice(`PubObs sync failed (${id}): ` + (e instanceof Error ? e.message : String(e)));
-      }
+    for (const id of repoIds) await this.syncOne(id, opts);
+  }
+
+  private async syncOne(repoId: string, opts?: { force?: boolean; only?: string }): Promise<void> {
+    try {
+      await this.syncManager.syncRepo(repoId, opts);
+    } catch (e: unknown) {
+      new Notice(`PubObs sync failed (${repoId}): ` + (e instanceof Error ? e.message : String(e)));
     }
     this.refreshHistoryTabs();
   }
