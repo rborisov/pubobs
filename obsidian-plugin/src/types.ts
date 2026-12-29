@@ -42,6 +42,17 @@ export interface RepoInfo {
   remote_url: string;
   default_branch: string;
   content_backend?: ContentBackend; // absent on servers that predate native storage = 'git'
+  role?: string;            // the caller's role on the project
+  owner_user_id?: string | null;
+  allow_guest?: boolean;    // readable without signing in
+}
+
+export interface Me {
+  id: string;
+  email?: string;
+  is_instance_admin: boolean;
+  is_admin?: boolean;
+  features?: string[];      // absent on older servers
 }
 
 export interface TokenResponse {

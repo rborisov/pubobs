@@ -1,33 +1,14 @@
-import { App, PluginSettingTab, Setting, Notice, AbstractInputSuggest, TFolder, Modal } from 'obsidian';
+import { App, PluginSettingTab, Setting, Notice, Modal } from 'obsidian';
+import { FolderSuggest } from './foldersuggest';
+import { NewProjectModal, EditProjectModal } from './projectmodals';
+import { canCreate, canEdit, canRename } from './projects';
 import type PubObsPlugin from './main';
-import type { RepoInfo } from './types';
+import type { Me, RepoInfo } from './types';
 import { showsGitCredentialUI } from './versioning';
 import { createFolderCommitter } from './folders';
 
-class FolderSuggest extends AbstractInputSuggest<TFolder> {
-  constructor(app: App, inputEl: HTMLInputElement) {
-    super(app, inputEl);
-  }
-
-  getSuggestions(query: string): TFolder[] {
-    const lq = query.toLowerCase();
-    return this.app.vault.getAllLoadedFiles()
-      .filter((f): f is TFolder => f instanceof TFolder && f.path !== '/' && f.path.toLowerCase().includes(lq))
-      .sort((a, b) => a.path.localeCompare(b.path));
-  }
-
-  renderSuggestion(folder: TFolder, el: HTMLElement): void {
-    el.setText(folder.path);
-  }
-
-  selectSuggestion(folder: TFolder): void {
-    this.setValue(folder.path);
-    this.close();
-  }
-}
-
 class ConfirmModal extends Modal {
-  constructor(app: App, private message: string, private onConfirm: () => void) {
+  constructor(app: App, private message: string, private confirmLabel: string, private onConfirm: () => void) {
     super(app);
   }
 
@@ -35,7 +16,7 @@ class ConfirmModal extends Modal {
     this.contentEl.createEl('p', { text: this.message });
     new Setting(this.contentEl)
       .addButton(b => b.setButtonText('Cancel').onClick(() => this.close()))
-      .addButton(b => b.setButtonText('Remove marker').setWarning().onClick(() => {
+      .addButton(b => b.setButtonText(this.confirmLabel).setWarning().onClick(() => {
         this.close();
         this.onConfirm();
       }));
@@ -111,8 +92,20 @@ export class PubObsSettingTab extends PluginSettingTab {
           })
       );
 
+    // One fetch per display, shared by everything that needs the server.
+    const server = this.fetchServer();
+    const rows = new Map<string, Setting>();
+
+    if (this.plugin.settings.accessToken || Object.keys(this.plugin.settings.repoMappings).length > 0) {
+      const heading = new Setting(containerEl).setName('Projects').setHeading();
+      void server.then(data => {
+        if (!data?.me || !canCreate(data.me)) return;
+        heading.addButton(b => b.setButtonText('New project').setCta()
+          .onClick(() => new NewProjectModal(this.plugin, () => this.display()).open()));
+      });
+    }
+
     if (Object.keys(this.plugin.settings.repoMappings).length > 0) {
-      containerEl.createEl('h3', { text: 'Repo mappings' });
 
       for (const [repoId, mapping] of Object.entries(this.plugin.settings.repoMappings)) {
         // Commit only on Enter, blur, or a picker selection — never per
@@ -126,7 +119,9 @@ export class PubObsSettingTab extends PluginSettingTab {
           notify: m => { new Notice(m, 8000); },
         });
 
-        new Setting(containerEl)
+        const row = new Setting(containerEl);
+        rows.set(repoId, row);
+        row
           .setName(mapping.repoName)
           .setDesc(`Repo ID: ${repoId}`)
           .addText(text => {
@@ -147,19 +142,32 @@ export class PubObsSettingTab extends PluginSettingTab {
           });
       }
 
+      void server.then(data => {
+        for (const [repoId, row] of rows) {
+          const repo = data?.repos.find(r => r.id === repoId);
+          const me = data?.me;
+          if (repo && me && canEdit(me, repo)) {
+            row.addButton(b => b.setButtonText('Edit')
+              .onClick(() => new EditProjectModal(this.plugin, repo, canRename(me, repo), () => this.display()).open()));
+          }
+          if (this.plugin.settings.repoMappings[repoId]?.vaultFolder) {
+            row.addButton(b => b.setButtonText('Unlink').onClick(() => this.confirmUnlink(repoId)));
+          }
+        }
+      });
+
       // Duplicate-marker conflicts (async scan) render into a placeholder.
       const conflictsEl = containerEl.createDiv();
       void this.renderConflicts(conflictsEl);
 
       // Git credentials (git-backed repos only) are grouped by git provider
       // (host), not by repo: one token typically covers every repo on the
-      // same host. Rendered
-      // asynchronously because it needs each repo's remote URL from the
-      // backend. Tokens live only in the render closure — never in
+      // same host. Rendered once the server has answered, as it needs each
+      // repo's remote URL. Tokens live only in the render closure — never in
       // this.plugin.settings / saveData, and the backend never returns a
       // saved token.
       const gitCredsEl = containerEl.createDiv();
-      void this.renderGitCredentials(gitCredsEl);
+      void server.then(data => { if (data) this.renderGitCredentials(gitCredsEl, data.repos); });
     }
 
     new Setting(containerEl)
@@ -175,6 +183,37 @@ export class PubObsSettingTab extends PluginSettingTab {
           }
         })
       );
+  }
+
+  // Null when offline or signed out: the rows still work, without the
+  // server-dependent buttons.
+  private async fetchServer(): Promise<{ me: Me | null; repos: RepoInfo[] } | null> {
+    if (!this.plugin.settings.accessToken) return null;
+    try {
+      const [me, repos] = await Promise.all([
+        this.plugin.client.getMe().catch(() => null),
+        this.plugin.client.listRepos(),
+      ]);
+      return { me, repos };
+    } catch {
+      return null;
+    }
+  }
+
+  private confirmUnlink(repoId: string): void {
+    new ConfirmModal(
+      this.app,
+      'Disconnect this folder? Your notes and the project on the server stay as they are.',
+      'Unlink',
+      async () => {
+        try {
+          await this.plugin.folderGuard.release(repoId);
+        } catch (e: unknown) {
+          new Notice('Failed: ' + (e instanceof Error ? e.message : String(e)), 8000);
+        }
+        this.display();
+      },
+    ).open();
   }
 
   private async renderConflicts(el: HTMLElement): Promise<void> {
@@ -197,6 +236,7 @@ export class PubObsSettingTab extends PluginSettingTab {
             new ConfirmModal(
               this.app,
               'Remove the PubObs marker from the other folder(s)? Notes are not touched.',
+              'Remove marker',
               async () => {
                 try {
                   await this.plugin.folderGuard.resolveDuplicate(repoId, path);
@@ -213,19 +253,12 @@ export class PubObsSettingTab extends PluginSettingTab {
   }
 
   // Render one credential entry per git provider (host), covering every
-  // mapped repo on that host. Async because it needs each repo's remote URL.
-  private async renderGitCredentials(el: HTMLElement): Promise<void> {
+  // mapped repo on that host.
+  private renderGitCredentials(el: HTMLElement, repos: RepoInfo[]): void {
     el.empty();
     const mappings = this.plugin.settings.repoMappings;
     const mappedIds = Object.keys(mappings);
     if (mappedIds.length === 0) return;
-
-    let repos: RepoInfo[];
-    try {
-      repos = await this.plugin.client.listRepos();
-    } catch {
-      return; // offline / not authenticated — skip silently
-    }
 
     const mapped = new Set(mappedIds);
     const byHost = new Map<string, { repoId: string; repoName: string }[]>();

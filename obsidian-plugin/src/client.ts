@@ -1,5 +1,5 @@
 import { requestUrl, RequestUrlParam } from 'obsidian';
-import type { PubObsSettings, RepoInfo, TokenResponse, FileEntry, DataFileListResponse, SkippedDataFile, FileVersion } from './types';
+import type { PubObsSettings, RepoInfo, TokenResponse, FileEntry, DataFileListResponse, SkippedDataFile, FileVersion, Me } from './types';
 
 // Sync payloads (vault CSS + rendered notes/assets) can run tens of MB
 // uncompressed; gzip shrinks JSON/base64 text by roughly 60-80%.
@@ -109,6 +109,8 @@ export class BackendClient {
       },
       throw: false,
     });
+    // No content, so nothing to parse.
+    if (resp.status === 204) return undefined as T;
     let body: unknown;
     try {
       body = resp.json;
@@ -152,7 +154,42 @@ export class BackendClient {
     return body as T;
   }
 
-  async getMe(): Promise<{ id: string; email: string; is_instance_admin: boolean }> {
+  async createRepo(name: string): Promise<{ id: string; name: string }> {
+    return this.request({
+      url: `${this.baseUrl}/api/admin/repos`,
+      method: 'POST',
+      contentType: 'application/json',
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  // Changes the name only: git settings go back unchanged, and blank
+  // credentials keep the stored ones (see canRename).
+  async updateRepo(repo: RepoInfo, name: string): Promise<void> {
+    await this.request({
+      url: `${this.baseUrl}/api/admin/repos/${repo.id}`,
+      method: 'PUT',
+      contentType: 'application/json',
+      body: JSON.stringify({
+        name,
+        remote_url: repo.remote_url,
+        default_branch: repo.default_branch,
+        username: '',
+        password: '',
+      }),
+    });
+  }
+
+  async setGuestAccess(repoId: string, allow: boolean): Promise<void> {
+    await this.request({
+      url: `${this.baseUrl}/api/admin/repos/${repoId}/guest-access`,
+      method: 'PUT',
+      contentType: 'application/json',
+      body: JSON.stringify({ allow_guest: allow }),
+    });
+  }
+
+  async getMe(): Promise<Me> {
     return this.request({ url: `${this.baseUrl}/api/me` });
   }
 
