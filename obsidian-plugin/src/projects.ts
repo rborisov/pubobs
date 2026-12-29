@@ -48,3 +48,12 @@ export async function createLinkedProject(deps: CreateDeps, name: string, folder
     return { created: true, unlinked: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/** allowGuest is undefined when the server could not be asked. */
+export function shareCopiedText(allowGuest: boolean | undefined): string {
+  const copied = 'PubObs: share link copied to clipboard';
+  if (allowGuest === undefined) return copied;
+  return allowGuest
+    ? `${copied} — anyone with it can open the note`
+    : `${copied} — only project members can open it. Guest access is off for this project.`;
+}

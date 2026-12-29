@@ -1,7 +1,7 @@
 const mockRequestUrl = jest.fn();
 jest.mock('obsidian', () => ({ requestUrl: (...a: any[]) => mockRequestUrl(...a) }));
 
-import { canCreate, canEdit, canRename, createLinkedProject } from '../src/projects';
+import { canCreate, canEdit, canRename, createLinkedProject, shareCopiedText } from '../src/projects';
 import { BackendClient } from '../src/client';
 import { DEFAULT_SETTINGS } from '../src/types';
 import type { Me, RepoInfo } from '../src/types';
@@ -98,5 +98,16 @@ describe('createLinkedProject', () => {
     expect(await createLinkedProject(d, 'Fleet', 'F')).toEqual({ created: true, unlinked: 'no space' });
     d.refresh.mockRejectedValue(new Error('offline'));
     expect(await createLinkedProject(d, 'Fleet', 'F')).toEqual({ created: true, unlinked: 'offline' });
+  });
+});
+
+describe('the notice after copying a share link', () => {
+  it('says who can open it', () => {
+    expect(shareCopiedText(true)).toContain('anyone with it can open the note');
+    expect(shareCopiedText(false)).toContain('only project members can open it');
+    expect(shareCopiedText(false)).toContain('Guest access is off');
+  });
+  it('claims nothing when that is not known', () => {
+    expect(shareCopiedText(undefined)).toBe('PubObs: share link copied to clipboard');
   });
 });

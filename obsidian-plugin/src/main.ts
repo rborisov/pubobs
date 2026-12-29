@@ -2,6 +2,7 @@ import { Plugin, Notice, TAbstractFile, TFile, TFolder } from 'obsidian';
 import { HISTORY_VIEW, HistoryView, canHaveHistory, openHistory } from './historyview';
 import { resolveHistoryTarget } from './history';
 import { fileMenu, type FileAction } from './filemenu';
+import { shareCopiedText } from './projects';
 import { FolderSigns } from './foldersign';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
@@ -260,7 +261,8 @@ export default class PubObsPlugin extends Plugin {
       const base = this.settings.backendUrl.replace(/\/$/, '');
       const url = `${base}/#/read/${repoId}/${repoPath}`;
       await navigator.clipboard.writeText(url);
-      new Notice('PubObs: share link copied to clipboard');
+      const repo = await this.client.listRepos().then(r => r.find(x => x.id === repoId), () => undefined);
+      new Notice(shareCopiedText(repo ? !!repo.allow_guest : undefined), 8000);
     } catch (e: unknown) {
       new Notice(`PubObs: failed to copy share link — ${e instanceof Error ? e.message : String(e)}`);
     }

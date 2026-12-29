@@ -108,7 +108,15 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}, timeoutMs
   }
 }
 
-async function refreshTokens(): Promise<void> {
+// Refreshing replaces the refresh token, so callers that overlap share one.
+let refreshing: Promise<void> | null = null;
+
+function refreshTokens(): Promise<void> {
+  refreshing ??= requestNewTokens().finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function requestNewTokens(): Promise<void> {
   const t = tokenStore.get();
   if (!t?.refreshToken) throw new Error('Not authenticated');
   const resp = await fetchWithTimeout('/auth/refresh', {
@@ -396,6 +404,9 @@ export interface PubNoteDetail {
 // are accessible to authenticated readers, while still working for guests on
 // repos with allow_guest enabled.
 async function pubFetch(input: string, init?: RequestInit): Promise<Response> {
+  // A tab left open outlives its access token: without renewing it here, a
+  // member would be treated as a signed-out visitor.
+  if (tokenStore.get() && tokenStore.isExpired()) await refreshTokens().catch(() => {});
   const t = tokenStore.get();
   const headers = new Headers(init?.headers);
   if (t && !tokenStore.isExpired()) headers.set('Authorization', `Bearer ${t.accessToken}`);
