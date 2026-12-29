@@ -66,6 +66,14 @@ describe('the folder sign', () => {
     expect(w.badge().attrs['aria-label']).toContain('you can edit');
   });
 
+  it('is a small mark right after the folder name', async () => {
+    const w = await world();
+    await w.signs.check();
+    expect(w.badge().style.marginLeft).toBe('6px');
+    expect(w.badge().style.width).toBe('14px');
+    expect(w.badge().style.height).toBe('14px');
+  });
+
   it('notices your edits, new files and deletions without asking the server', async () => {
     const w = await world();
     await w.signs.check();

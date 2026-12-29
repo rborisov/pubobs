@@ -187,11 +187,14 @@ export class FolderSigns {
         }
         badge.style.cssText = '';
         Object.assign(badge.style, {
-          display: 'inline-flex', flexShrink: '0', marginLeft: 'auto', padding: '1px',
+          display: 'inline-flex', flexShrink: '0', alignSelf: 'center', marginLeft: '6px',
           borderRadius: '50%', color: sign.color, border: sign.border, cursor: 'pointer',
-          width: '18px', height: '18px', alignItems: 'center', justifyContent: 'center',
+          boxSizing: 'border-box', width: '14px', height: '14px',
+          alignItems: 'center', justifyContent: 'center',
         });
         setIcon(badge, sign.icon);
+        // Obsidian sizes its icons from this variable.
+        badge.style.setProperty?.('--icon-size', '9px');
         badge.setAttribute('aria-label', sign.label);
       }
     });
