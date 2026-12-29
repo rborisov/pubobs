@@ -988,7 +988,7 @@ export class SyncManager {
  * version never silently overwrites it — the caller adopts identical content
  * and saves differing server content as a conflict copy.
  */
-async function hasUnpushedEdits(
+export async function hasUnpushedEdits(
   localContent: string, lastSyncedHash: string | undefined, knownVer: string | undefined,
 ): Promise<boolean> {
   if (lastSyncedHash === undefined) {
@@ -1018,7 +1018,7 @@ function adoptIfServerHoldsLastPush(
 }
 
 // FNV-1a 32-bit hash — fast, good enough for change detection
-function fnv1a(s: string): string {
+export function fnv1a(s: string): string {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);

@@ -50,6 +50,14 @@ export interface TokenResponse {
   expires_in: number; // seconds
 }
 
+export interface FileVersion {
+  seq: number;
+  kind: 'added' | 'modified' | 'deleted';
+  author_name: string;
+  message: string;
+  created_at: string;
+}
+
 export interface FileEntry {
   path: string;    // repo-relative path (e.g. "notes/foo.md")
   content: string; // raw markdown content

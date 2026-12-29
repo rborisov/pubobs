@@ -217,3 +217,26 @@ describe('BackendClient', () => {
     );
   });
 });
+
+describe('BackendClient history', () => {
+  const path = 'Папка/a b #&.md';
+  const client = () => new BackendClient(makeSettings(), async () => {});
+  beforeEach(() => mockRequestUrl.mockReset());
+
+  test('encodes the path in the history query and the version URL', async () => {
+    mockRequestUrl.mockResolvedValueOnce(mockResp(200, []));
+    await client().fileHistory('r1', path, 7);
+    expect(mockRequestUrl.mock.calls[0][0].url)
+      .toBe(`http://localhost:8080/api/repos/r1/history?path=${encodeURIComponent(path)}&before=7`);
+
+    mockRequestUrl.mockResolvedValueOnce({ ...mockResp(200, null), text: '{"raw":1}' });
+    expect(await client().readVersion('r1', 3, path)).toBe('{"raw":1}');
+    expect(mockRequestUrl.mock.calls[1][0].url)
+      .toBe(`http://localhost:8080/api/repos/r1/snapshots/3/files/${encodeNotePath(path)}`);
+  });
+
+  test('a failed version read carries status and body', async () => {
+    mockRequestUrl.mockResolvedValueOnce(mockResp(404, { error: 'not found' }));
+    await expect(client().readVersion('r1', 3, path)).rejects.toMatchObject({ message: 'not found', status: 404, body: { error: 'not found' } });
+  });
+});

@@ -1,5 +1,5 @@
 import { requestUrl, RequestUrlParam } from 'obsidian';
-import type { PubObsSettings, RepoInfo, TokenResponse, FileEntry, DataFileListResponse, SkippedDataFile } from './types';
+import type { PubObsSettings, RepoInfo, TokenResponse, FileEntry, DataFileListResponse, SkippedDataFile, FileVersion } from './types';
 
 // Sync payloads (vault CSS + rendered notes/assets) can run tens of MB
 // uncompressed; gzip shrinks JSON/base64 text by roughly 60-80%.
@@ -201,6 +201,28 @@ export class BackendClient {
   async listDataFiles(repoId: string, exts: string[], maxBytes: number): Promise<DataFileListResponse> {
     const q = `ext=${encodeURIComponent(exts.join(','))}&max_bytes=${maxBytes}`;
     return this.request({ url: `${this.baseUrl}/api/repos/${repoId}/data-files?${q}` });
+  }
+
+  // Versions in which path changed, newest first; before pages back.
+  async fileHistory(repoId: string, path: string, before?: number): Promise<FileVersion[]> {
+    const q = `path=${encodeURIComponent(path)}${before ? `&before=${before}` : ''}`;
+    return this.request({ url: `${this.baseUrl}/api/repos/${repoId}/history?${q}` });
+  }
+
+  // The file as it was in snapshot seq. The response is the raw file, so it
+  // does not go through request(), which parses JSON.
+  async readVersion(repoId: string, seq: number, path: string): Promise<string> {
+    await this.ensureFreshToken();
+    const resp = await requestUrl({
+      url: `${this.baseUrl}/api/repos/${repoId}/snapshots/${seq}/files/${encodeNotePath(path)}`,
+      headers: { Authorization: `Bearer ${this.settings.accessToken}` },
+      throw: false,
+    });
+    if (resp.status === 200) return resp.text;
+    let body: unknown;
+    try { body = resp.json; } catch { body = undefined; }
+    const msg = (body as { error?: string } | undefined)?.error ?? `HTTP ${resp.status}`;
+    throw Object.assign(new Error(msg), { status: resp.status, body });
   }
 
   // getNoteKey mints (or fetches the already-minted) backend-authoritative
