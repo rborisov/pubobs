@@ -122,10 +122,15 @@ export class FolderGuard {
     const prevId = mapping.folderId;
     mapping.vaultFolder = path;
     mapping.folderId = folderId;
+    // A different folder starts fresh. The same folder, or this one moved
+    // (it carries our marker), keeps what it has synced.
+    const sameContent = oldPath === path || (!!oldId && check.adopt?.folder_id === oldId);
+    const restoreSyncState = sameContent ? () => {} : this.clearSyncState(repoId);
     try {
       await this.saveSettings();
     } catch (e) {
       mapping.vaultFolder = prevFolder;
+      restoreSyncState();
       if (prevId === undefined) delete mapping.folderId; else mapping.folderId = prevId;
       // Only remove a marker this call created, never one that already existed.
       if (created) await this.removeMarkerIfOurs(path, folderId);
@@ -189,8 +194,22 @@ export class FolderGuard {
     if (P && mapping.folderId) await this.removeMarkerIfOurs(P, mapping.folderId);
     mapping.vaultFolder = '';
     delete mapping.folderId;
+    this.clearSyncState(repoId);
     this.invalidate();
     await this.saveSettings();
+  }
+
+  /**
+   * Forgets what was synced for a repo. Left in place, another folder would
+   * read every remembered path it lacks as deleted here, and delete it on the
+   * server. Returns a function that puts the state back.
+   */
+  private clearSyncState(repoId: string): () => void {
+    const maps = [this.settings.syncHashes, this.settings.pullSHAs, this.settings.noteKeys] as
+      (Record<string, unknown> | undefined)[];
+    const previous = maps.map(m => m?.[repoId]);
+    for (const m of maps) if (m) delete m[repoId];
+    return () => maps.forEach((m, i) => { if (m && previous[i] !== undefined) m[repoId] = previous[i]; });
   }
 
   /** Adopt folder + folder_id for unmapped repos that have exactly one marker. */

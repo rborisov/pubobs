@@ -96,6 +96,7 @@ import { repoPathToVaultPath, SyncManager, semverGte, injectPluginFrontmatter, p
 import { renderNoteToHTML } from '../src/renderer';
 import { BackendClient } from '../src/client';
 import { gitBlobSha } from '../src/versioning';
+import { FolderGuard } from '../src/folderguard';
 
 // FNV-1a 32-bit, mirroring sync.ts's private fnv1a() exactly — needed here
 // because the pull's overwrite protection compares fnv1a(localContent)
@@ -1381,6 +1382,48 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
     (renderNoteToHTML as jest.Mock).mockReset();
     (renderNoteToHTML as jest.Mock).mockResolvedValue({ html: '<p>mock</p>', assets: new Map() });
     notices().length = 0;
+  });
+
+  function guardFor(settings: ReturnType<typeof makeSettings>) {
+    const markers: Record<string, string> = {};
+    const fs = {
+      list: async () => ({ files: [], folders: [] }),
+      exists: async () => true,
+      read: async (p: string) => markers[p],
+      write: async (p: string, d: string) => { markers[p] = d; },
+      remove: async (p: string) => { delete markers[p]; },
+    };
+    return new FolderGuard(fs, settings as any, async () => {}, async () => {}, () => {});
+  }
+
+  test('unlink then link an empty folder deletes nothing on the server', async () => {
+    const { app } = makeVault({});
+    const client = makeClient();
+    const settings = makeSettings({ 'notes/a.md': 'sha-a' }, { 'notes/a.md': 'h' });
+    const guard = guardFor(settings);
+    await guard.release('repo-1');
+    await guard.claim('repo-1', 'Empty');
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(client.sync).not.toHaveBeenCalled();
+  });
+
+  test('relinking the same files deletes nothing and makes no conflict copy', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# Same' });
+    const sha = await gitBlobSha('# Same');
+    const client = makeClient([{ path: 'notes/a.md', content: '# Same', sha }]);
+    const settings = makeSettings({ 'notes/a.md': sha }, { 'notes/a.md': fnv1aForTest('# Same') });
+    const guard = guardFor(settings);
+    await guard.release('repo-1');
+    await guard.claim('repo-1', 'Published');
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect([...contents.keys()]).toEqual(['Published/notes/a.md']);
+    for (const call of client.sync.mock.calls) expect(call[1].deleted_paths).toEqual([]);
   });
 
   test('sends versioned:true with base_ver per file, data file and deletion', async () => {

@@ -48,7 +48,7 @@ function setup(
   emptyDirs: string[] = [],
 ) {
   const v = vault(files, emptyDirs);
-  const settings = { repoMappings: mappings } as unknown as PubObsSettings;
+  const settings = { repoMappings: mappings, syncHashes: {}, pullSHAs: {}, noteKeys: {} } as unknown as PubObsSettings;
   const save = jest.fn(async () => {});
   const upsert = jest.fn(async (_r: string, _f: string, _s: string) => {});
   const notify = jest.fn();
@@ -467,5 +467,63 @@ describe('final review fixes', () => {
     const s = setup({ 'L/a.md': 'x' }, { r1: rm('Wiki', 'L') });
     await s.guard.reconcileAll();
     expect(s.settings.repoMappings.r1.folderId).toBeTruthy();
+  });
+});
+
+describe('sync state on release and folder change', () => {
+  const seed = (s: ReturnType<typeof setup>) => {
+    for (const id of ['r1', 'r2']) {
+      s.settings.syncHashes[id] = { 'a.md': 'h' };
+      s.settings.pullSHAs[id] = { 'a.md': 'v' };
+      s.settings.noteKeys[id] = { 'a.md': 'k' };
+    }
+  };
+  const stateOf = (s: ReturnType<typeof setup>, id: string) =>
+    [s.settings.syncHashes[id], s.settings.pullSHAs[id], s.settings.noteKeys[id]];
+  const cleared = [undefined, undefined, undefined];
+  const kept = [{ 'a.md': 'h' }, { 'a.md': 'v' }, { 'a.md': 'k' }];
+
+  it('release clears only that repo', async () => {
+    const s = setup({ 'A/a.md': 'x' }, { r1: rm('Wiki', 'A', 'F1'), r2: rm('Other', '') });
+    seed(s);
+    await s.guard.release('r1');
+    expect(stateOf(s, 'r1')).toEqual(cleared);
+    expect(stateOf(s, 'r2')).toEqual(kept);
+  });
+
+  it('claim of a different folder clears', async () => {
+    const s = setup({ 'A/a.md': 'x', 'B/b.md': 'y' }, { r1: rm('Wiki', 'A', 'F1') });
+    seed(s);
+    expect(await s.guard.claim('r1', 'B')).toEqual({ ok: true });
+    expect(stateOf(s, 'r1')).toEqual(cleared);
+  });
+
+  it('claim from no folder clears leftover state', async () => {
+    const s = setup({ 'B/b.md': 'y' }, { r1: rm('Wiki', '') });
+    seed(s);
+    await s.guard.claim('r1', 'B');
+    expect(stateOf(s, 'r1')).toEqual(cleared);
+  });
+
+  it('claim of the same folder keeps state', async () => {
+    const s = setup({ 'A/a.md': 'x' }, { r1: rm('Wiki', 'A', 'F1') });
+    seed(s);
+    await s.guard.claim('r1', 'A');
+    expect(stateOf(s, 'r1')).toEqual(kept);
+  });
+
+  it('claim of a moved folder carrying the marker keeps state', async () => {
+    const s = setup({ 'B/.pubobs': mkText(mk('r1', 'F1', 'Wiki')), 'B/a.md': 'x' }, { r1: rm('Wiki', 'A', 'F1') });
+    seed(s);
+    expect(await s.guard.claim('r1', 'B')).toEqual({ ok: true });
+    expect(stateOf(s, 'r1')).toEqual(kept);
+  });
+
+  it('a claim whose settings save fails keeps state', async () => {
+    const s = setup({ 'A/a.md': 'x', 'B/b.md': 'y' }, { r1: rm('Wiki', 'A', 'F1') });
+    seed(s);
+    s.save.mockRejectedValueOnce(new Error('disk'));
+    expect((await s.guard.claim('r1', 'B')).ok).toBe(false);
+    expect(stateOf(s, 'r1')).toEqual(kept);
   });
 });
