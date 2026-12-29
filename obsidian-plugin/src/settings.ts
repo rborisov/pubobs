@@ -50,6 +50,18 @@ export class PubObsSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName('History tab follows the current note')
+      .setDesc('On: one history tab that shows whichever note you open. Off: each history tab stays on the note it was opened for.')
+      .addToggle(toggle =>
+        toggle
+          .setValue(this.plugin.settings.historyFollowsNote)
+          .onChange(async v => {
+            this.plugin.settings.historyFollowsNote = v;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName('Data file types')
       .setDesc('Comma-separated extensions synced both ways alongside notes (Bases, CSV, JSON, YAML). Leave empty to sync notes only.')
       .addText(text =>

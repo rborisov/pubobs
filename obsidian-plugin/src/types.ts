@@ -19,6 +19,9 @@ export interface PubObsSettings {
   // Per-file size cap in MB. The backend clamps this to its own hard ceiling
   // (gitcache.MaxDataFileBytes, 25 MB); this setting can only lower it.
   dataFileMaxMB: number;
+  // Whether the history tab moves to whichever note is opened, or stays on the
+  // one it was opened for.
+  historyFollowsNote: boolean;
 }
 
 export interface RepoMapping {
@@ -104,4 +107,5 @@ export const DEFAULT_SETTINGS: PubObsSettings = {
   noteKeys: {},
   dataFileExtensions: 'base, csv, json, yaml, yml',
   dataFileMaxMB: 5,
+  historyFollowsNote: false,
 };

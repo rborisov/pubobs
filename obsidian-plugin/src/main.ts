@@ -1,7 +1,6 @@
 import { Plugin, Notice, TAbstractFile, TFile, TFolder } from 'obsidian';
-import { HistoryModal } from './historymodal';
+import { HISTORY_VIEW, HistoryView, canHaveHistory, openHistory } from './historyview';
 import { resolveHistoryTarget } from './history';
-import { isDataFilePath, parseDataFileExtensions } from './datafiles';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
@@ -81,6 +80,8 @@ export default class PubObsPlugin extends Plugin {
       );
     });
 
+    this.registerView(HISTORY_VIEW, leaf => new HistoryView(leaf, this));
+
     this.addCommand({
       id: 'sync-all',
       name: 'Sync all repos',
@@ -116,14 +117,14 @@ export default class PubObsPlugin extends Plugin {
       name: 'Show file history',
       checkCallback: (checking: boolean) => {
         const file = this.app.workspace.getActiveFile();
-        if (!file || !this.canHaveHistory(file)) return false;
+        if (!file || !canHaveHistory(file, this.settings)) return false;
         if (!checking) this.showHistory(file);
         return true;
       },
     });
 
     this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
-      if (!(file instanceof TFile) || !this.canHaveHistory(file)) return;
+      if (!(file instanceof TFile) || !canHaveHistory(file, this.settings)) return;
       menu.addItem(item => item
         .setTitle('Show file history')
         .setIcon('history')
@@ -152,11 +153,7 @@ export default class PubObsPlugin extends Plugin {
         new Notice(`PubObs sync failed (${id}): ` + (e instanceof Error ? e.message : String(e)));
       }
     }
-  }
-
-  private canHaveHistory(file: TFile): boolean {
-    return file.extension === 'md'
-      || isDataFilePath(file.path, parseDataFileExtensions(this.settings.dataFileExtensions ?? ''));
+    this.refreshHistoryTabs();
   }
 
   private showHistory(file: TFile): void {
@@ -165,9 +162,14 @@ export default class PubObsPlugin extends Plugin {
       new Notice(`PubObs: ${target.reason}`);
       return;
     }
-    new HistoryModal(
-      this.app, this.client, this.settings, file, target, () => this.saveSettings(), this.folderGuard,
-    ).open();
+    void openHistory(this.app, file.path, this.settings.historyFollowsNote);
+  }
+
+  private refreshHistoryTabs(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(HISTORY_VIEW)) {
+      // A tab that was never looked at loads fresh when it is.
+      if (leaf.view instanceof HistoryView) void leaf.view.refresh();
+    }
   }
 
   async loadSettings(): Promise<void> {

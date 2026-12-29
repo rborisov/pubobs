@@ -403,6 +403,11 @@ a file changed, shows the differences and restores one into your vault; the
 next sync publishes it. History is available for repositories stored in
 PubObs only.
 
+It opens in a tab split off to the right of the note, and the comparison
+updates as you edit. Each tab stays on the note it was opened for; turn on
+**History tab follows the current note** in the plugin settings to have one tab
+that shows whichever note you open.
+
 **Rebuild history** (web UI: the repository page, or the dashboard card for
 editors) recreates the version list from the stored data. Use it after
 restoring the database from a backup, or if history looks incomplete. When the
