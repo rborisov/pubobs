@@ -219,6 +219,11 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid JSON")
 			return
 		}
+		body.Name = strings.TrimSpace(body.Name)
+		if body.Name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
 		body.RemoteURL = strings.TrimSpace(body.RemoteURL)
 		if err := validateRemoteURL(body.RemoteURL); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -239,13 +244,18 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 				return
 			}
 		} else {
-			credJSON, _ := json.Marshal(map[string]string{"username": body.Username, "password": body.Password})
 			var err error
-			encCreds, err = auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
+			encCreds, err = mergeCreds(deps, existing.EncryptedCreds, body.Username, body.Password)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "encrypt creds failed")
 				return
 			}
+			if body.RemoteURL == "" {
+				body.RemoteURL = existing.RemoteURL
+			}
+		}
+		if body.DefaultBranch == "" {
+			body.DefaultBranch = existing.DefaultBranch
 		}
 		if err := deps.Store.UpdateRepo(r.Context(), id, body.Name, body.RemoteURL, encCreds, body.DefaultBranch); err != nil {
 			writeError(w, http.StatusInternalServerError, "update repo failed")
@@ -253,6 +263,33 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// mergeCreds returns the encrypted git credentials after an edit: a blank
+// username or password keeps the stored one.
+func mergeCreds(deps *Deps, encCreds, username, password string) (string, error) {
+	if username == "" && password == "" {
+		return encCreds, nil
+	}
+	if username == "" || password == "" {
+		plain, err := decryptCreds(deps, encCreds)
+		if err != nil {
+			return "", err
+		}
+		var stored map[string]string
+		_ = json.Unmarshal([]byte(plain), &stored) // nothing stored: both stay as sent
+		if username == "" {
+			username = stored["username"]
+		}
+		if password == "" {
+			password = stored["password"]
+		}
+	}
+	credJSON, err := json.Marshal(map[string]string{"username": username, "password": password})
+	if err != nil {
+		return "", err
+	}
+	return auth.EncryptCreds(deps.Config.SecretKey, string(credJSON))
 }
 
 func handleAdminSetRepoGuestAccess(deps *Deps) http.HandlerFunc {

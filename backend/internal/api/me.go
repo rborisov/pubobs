@@ -22,6 +22,8 @@ func handleMe(deps *Deps) http.HandlerFunc {
 			"name":              user.Name,
 			"is_instance_admin": user.IsInstanceAdmin,
 			"is_admin":          user.IsAdmin,
+			// Lets a newer plugin tell what this server does safely.
+			"features": []string{"keeps_blank_git_credentials"},
 		})
 	}
 }

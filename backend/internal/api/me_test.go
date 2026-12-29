@@ -41,6 +41,7 @@ func TestHandleMe(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
 	require.Equal(t, "alice@x.com", resp["email"])
+	require.Contains(t, resp["features"], "keeps_blank_git_credentials")
 }
 
 func TestHandleListRepos_empty(t *testing.T) {

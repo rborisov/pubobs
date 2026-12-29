@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pubobs/backend/internal/api"
+	"github.com/pubobs/backend/internal/auth"
 	"github.com/stretchr/testify/require"
 )
 
@@ -437,4 +438,63 @@ func TestAdminSetRepoOwner_grantsAdminToNonAdminTarget(t *testing.T) {
 	role, err := deps.Store.GetUserRole(ctx, "u2", "r1")
 	require.NoError(t, err)
 	require.Equal(t, "admin", role)
+}
+
+func updateRepoReq(t *testing.T, deps *api.Deps, userID, repoID, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("PUT", "/api/admin/repos/"+repoID, strings.NewReader(body))
+	req.Header.Set("Authorization", bearerHeaderUserAdmin(t, deps, userID, "ua@x.com"))
+	rr := httptest.NewRecorder()
+	api.BuildRouter(deps).ServeHTTP(rr, req)
+	return rr
+}
+
+func storedCreds(t *testing.T, deps *api.Deps, repoID string) string {
+	t.Helper()
+	repo, err := deps.Store.GetRepo(context.Background(), repoID)
+	require.NoError(t, err)
+	plain, err := auth.DecryptCreds(deps.Config.SecretKey, repo.EncryptedCreds)
+	require.NoError(t, err)
+	return plain
+}
+
+func TestAdminUpdateRepo_blankCredentialsKept(t *testing.T) {
+	deps := newTestDeps(t)
+	userID, repoID := setupUserAdminWithRepo(t, deps)
+	rr := updateRepoReq(t, deps, userID, repoID, `{"name":"R","remote_url":"https://x.com/r.git","default_branch":"main","username":"u","password":"p"}`)
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+
+	rr = updateRepoReq(t, deps, userID, repoID, `{"name":"Renamed","remote_url":"https://x.com/r.git","default_branch":"main","username":"","password":""}`)
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	require.JSONEq(t, `{"username":"u","password":"p"}`, storedCreds(t, deps, repoID))
+
+	rr = updateRepoReq(t, deps, userID, repoID, `{"name":"Renamed","username":"u2","password":""}`)
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	require.JSONEq(t, `{"username":"u2","password":"p"}`, storedCreds(t, deps, repoID))
+}
+
+func TestAdminUpdateRepo_blankRemoteAndBranchKept(t *testing.T) {
+	deps := newTestDeps(t)
+	userID, repoID := setupUserAdminWithRepo(t, deps)
+	enc, err := auth.EncryptCreds(deps.Config.SecretKey, `{"username":"u","password":"p"}`)
+	require.NoError(t, err)
+	require.NoError(t, deps.Store.UpdateRepo(context.Background(), repoID, "Repo", "https://x.com/r.git", enc, "dev"))
+
+	rr := updateRepoReq(t, deps, userID, repoID, `{"name":"N"}`)
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	repo, err := deps.Store.GetRepo(context.Background(), repoID)
+	require.NoError(t, err)
+	require.Equal(t, "N", repo.Name)
+	require.Equal(t, "https://x.com/r.git", repo.RemoteURL)
+	require.Equal(t, "dev", repo.DefaultBranch)
+}
+
+func TestAdminUpdateRepo_emptyNameRejected(t *testing.T) {
+	deps := newTestDeps(t)
+	userID, repoID := setupUserAdminWithRepo(t, deps)
+	rr := updateRepoReq(t, deps, userID, repoID, `{"name":"  "}`)
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+	repo, err := deps.Store.GetRepo(context.Background(), repoID)
+	require.NoError(t, err)
+	require.Equal(t, "Repo", repo.Name)
 }
