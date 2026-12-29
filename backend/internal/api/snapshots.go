@@ -60,6 +60,8 @@ func contentFor(deps *Deps, w http.ResponseWriter, r *http.Request, repoID strin
 	return cs, true
 }
 
+const historyBehindMessage = `server history is behind its storage; ask an editor to run "Rebuild history" in the web UI`
+
 // writeContentError maps contentstore errors to HTTP statuses.
 func writeContentError(w http.ResponseWriter, err error) {
 	switch {
@@ -67,6 +69,8 @@ func writeContentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, contentstore.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
+	case errors.Is(err, contentstore.ErrHistoryBehind):
+		writeError(w, http.StatusServiceUnavailable, historyBehindMessage)
 	case errors.Is(err, contentstore.ErrContention):
 		writeError(w, http.StatusServiceUnavailable, "too much contention, retry")
 	default:

@@ -27,6 +27,11 @@ var ErrInvalidPath = errors.New("contentstore: invalid path")
 // maxCASAttempts times in a row.
 var ErrContention = errors.New("contentstore: too much contention")
 
+// ErrHistoryBehind is returned (wrapped) by a commit when storage holds two
+// or more manifests above the indexed head: the index has lost real history
+// (an older database was restored), and writing would destroy it.
+var ErrHistoryBehind = errors.New("contentstore: index is behind storage")
+
 // maxCASAttempts bounds how often Commit retries after losing the seq race.
 const maxCASAttempts = 5
 
@@ -337,6 +342,13 @@ func (s *Store) writeNewManifest(ctx context.Context, repoID string, m *Manifest
 	}
 	if head >= m.Seq {
 		return true, nil
+	}
+	// One manifest above the head is a failed commit's leftover; two are not.
+	switch _, err := s.io.getManifest(repoID, m.Seq+1); {
+	case err == nil:
+		return false, fmt.Errorf("%w: %s at snapshot %d", ErrHistoryBehind, repoID, head)
+	case !errors.Is(err, ErrNotFound):
+		return false, fmt.Errorf("contentstore: check for newer manifests: %w", err)
 	}
 	if err := s.io.writeManifest(repoID, m); err != nil {
 		return false, fmt.Errorf("contentstore: write manifest: %w", err)
