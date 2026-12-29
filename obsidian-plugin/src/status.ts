@@ -63,3 +63,15 @@ export function remoteNewer(
   // Deleted on the server but still here.
   return Object.keys(vers).some(p => tracked(p) && !remote.has(p) && !skipped.has(p) && local.has(p));
 }
+
+/** Paths changed or deleted here and not yet sent. */
+export function unsentPaths(
+  local: Map<string, { hash: string | undefined; ver: string | undefined }>, // path → content here
+  synced: Record<string, string>, // path → hash last sent
+  vers: Record<string, string>,
+  tracked: (path: string) => boolean,
+): string[] {
+  const changed = [...local].filter(([p, h]) => synced[p] !== h.hash && vers[p] !== h.ver).map(([p]) => p);
+  const deleted = Object.keys({ ...synced, ...vers }).filter(p => tracked(p) && !local.has(p));
+  return [...changed, ...deleted];
+}

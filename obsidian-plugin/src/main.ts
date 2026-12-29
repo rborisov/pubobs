@@ -7,6 +7,7 @@ import { FolderSigns } from './foldersign';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
+import { switchAccount } from './account';
 import { FolderGuard } from './folderguard';
 import { coalesce } from './coalesce';
 import type { MarkerFS } from './folders';
@@ -29,7 +30,7 @@ export default class PubObsPlugin extends Plugin {
     await this.loadSettings();
 
     this.client = new BackendClient(this.settings, () => this.saveSettings());
-    this.authFlow = new AuthFlow(this.client, () => this.settings.backendUrl);
+    this.authFlow = new AuthFlow(this.client, () => this.settings.backendUrl, () => this.syncManager.idle());
     this.folderGuard = new FolderGuard(
       this.app.vault.adapter as unknown as MarkerFS,
       this.settings,
@@ -81,6 +82,7 @@ export default class PubObsPlugin extends Plugin {
           new Notice('PubObs: signed in successfully');
           await this.refreshRepoList();
           this.settingTab.display();
+          this.refreshHistoryTabs();
         },
         msg => new Notice(`PubObs auth error: ${msg}`),
       );
@@ -246,7 +248,7 @@ export default class PubObsPlugin extends Plugin {
 
     for (const [repoId, mapping] of Object.entries(this.settings.repoMappings)) {
       const { vaultFolder, subfolder } = mapping;
-      if (!vaultFolder || !file.path.startsWith(vaultFolder + '/')) continue;
+      if (mapping.unavailable || !vaultFolder || !file.path.startsWith(vaultFolder + '/')) continue;
       const relative = file.path.slice(vaultFolder.length + 1);
       const repoPath = subfolder ? `${subfolder.replace(/\/$/, '')}/${relative}` : relative;
       if (!this.settings.syncHashes[repoId]?.[repoPath]) continue;
@@ -268,13 +270,35 @@ export default class PubObsPlugin extends Plugin {
     }
   }
 
+  /** Syncs what the current account can, then opens the sign-in page. */
+  async switchAccount(confirm: (problems: string[]) => Promise<boolean>): Promise<void> {
+    await switchAccount({
+      busy: () => this.syncManager.busy(),
+      projects: () => Object.entries(this.settings.repoMappings)
+        .filter(([, m]) => m.vaultFolder && !m.unavailable)
+        .map(([id, m]) => ({ id, name: m.repoName })),
+      sync: id => this.syncManager.syncAndReport(id),
+      confirm,
+      signIn: () => this.authFlow.beginAuth(),
+      notify: m => { new Notice(`PubObs: ${m}`, 8000); },
+    });
+    this.refreshHistoryTabs();
+    void this.signs?.check();
+  }
+
   async refreshRepoList(): Promise<void> {
     const repos: RepoInfo[] = await this.client.listRepos();
     const liveIds = new Set(repos.map(r => r.id));
 
-    // Remove mappings for repos that no longer exist in the backend
-    for (const id of Object.keys(this.settings.repoMappings)) {
+    // Projects this account does not get: gone, or another account's.
+    for (const [id, mapping] of Object.entries(this.settings.repoMappings)) {
       if (liveIds.has(id)) continue;
+      // Dropping a linked folder would lose what was synced to it, and the next
+      // sync would publish old files over newer ones. Only Unlink does that.
+      if (mapping.vaultFolder) {
+        mapping.unavailable = true;
+        continue;
+      }
       await this.folderGuard.release(id);
       delete this.settings.repoMappings[id];
     }
@@ -290,6 +314,7 @@ export default class PubObsPlugin extends Plugin {
       } else {
         this.settings.repoMappings[repo.id].repoName = repo.name;
         this.settings.repoMappings[repo.id].contentBackend = repo.content_backend;
+        delete this.settings.repoMappings[repo.id].unavailable;
       }
     }
     // The refresh must never fail because of the marker scan.

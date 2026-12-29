@@ -12,6 +12,8 @@ export class AuthFlow {
   constructor(
     private client: BackendClient,
     private backendUrl: () => string,
+    // Work in progress must not change account half way through.
+    private beforeApply: () => Promise<void> = async () => {},
   ) {}
 
   async beginAuth(): Promise<void> {
@@ -56,6 +58,7 @@ export class AuthFlow {
     this.pending = null;
     try {
       const tokens = await this.client.exchangeToken(code, verifier);
+      await this.beforeApply();
       this.client.applyTokens(tokens);
       await onSuccess();
     } catch (e: unknown) {

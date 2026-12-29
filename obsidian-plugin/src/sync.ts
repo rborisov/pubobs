@@ -8,6 +8,7 @@ import {
 import type { PubObsSettings } from './types';
 import { renderNoteToHTML, extractStyles } from './renderer';
 import { parseDataFileExtensions, isDataFilePath, utf8ByteLength } from './datafiles';
+import { unsentPaths } from './status';
 
 // ── Exported helpers ─────────────────────────────────────────────────────────
 
@@ -92,6 +93,8 @@ class IncompatibleNotesModal extends Modal {
     super(app);
   }
 
+  private chose = false;
+
   onOpen() {
     const { contentEl } = this;
     contentEl.createEl('h2', { text: 'Plugin Compatibility' });
@@ -105,12 +108,16 @@ class IncompatibleNotesModal extends Modal {
     contentEl.createEl('p', { text: 'Create local copies linked to the originals instead of pulling?' });
     const row = contentEl.createDiv({ cls: 'modal-button-container' });
     const copyBtn = row.createEl('button', { text: 'Create Copies', cls: 'mod-cta' });
-    copyBtn.onclick = () => { this.close(); void this.onCreateCopies(this.notes); };
+    copyBtn.onclick = () => { this.chose = true; this.close(); void this.onCreateCopies(this.notes); };
     const skipBtn = row.createEl('button', { text: 'Skip' });
-    skipBtn.onclick = () => { this.close(); this.onSkip(); };
+    skipBtn.onclick = () => this.close();
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() {
+    this.contentEl.empty();
+    // Skip, Escape and a click outside: the sync is waiting for one answer.
+    if (!this.chose) this.onSkip();
+  }
 }
 
 // ── Encryption helpers ────────────────────────────────────────────────────────
@@ -135,6 +142,12 @@ async function encryptHTML(html: string, keyBytes: Uint8Array): Promise<string> 
   return bufferToBase64(blob.buffer);
 }
 
+/** The first few paths, and how many more. */
+function listed(paths: string[]): string {
+  const more = paths.length > 5 ? `, and ${paths.length - 5} more` : '';
+  return paths.slice(0, 5).join(', ') + more;
+}
+
 // ── SyncManager ───────────────────────────────────────────────────────────────
 
 export class SyncManager {
@@ -147,35 +160,87 @@ export class SyncManager {
   ) {}
 
   // Per project: the last sync started, which the next one waits for.
-  private running = new Map<string, Promise<void>>();
+  private running = new Map<string, Promise<string[]>>();
+  private active = 0;
+
+  busy(): boolean {
+    return this.active > 0;
+  }
+
+  /** Resolves when no sync is running. */
+  async idle(): Promise<void> {
+    while (this.busy()) await Promise.allSettled([...this.running.values()]);
+  }
+
+  /** Syncs a project and says what could not be done. */
+  async syncAndReport(repoId: string): Promise<string[]> {
+    const problems = [...await this.syncRepo(repoId)];
+    const unsent = await this.unsent(repoId);
+    if (unsent.length > 0) {
+      problems.push(`${unsent.length} change(s) not sent: ${listed(unsent)}`);
+    }
+    return problems;
+  }
+
+  private async unsent(repoId: string): Promise<string[]> {
+    const m = this.settings.repoMappings[repoId];
+    if (!m?.vaultFolder) return [];
+    const exts = parseDataFileExtensions(this.settings.dataFileExtensions ?? '');
+    const tracked = (path: string) =>
+      !path.startsWith('_pubobs/') && (path.endsWith('.md') || isDataFilePath(path, exts));
+    const prefix = m.subfolder ? `${m.subfolder.replace(/\/$/, '')}/` : '';
+    const here = new Map<string, { hash: string; ver: string }>();
+    for (const file of this.app.vault.getFiles()) {
+      if (!file.path.startsWith(m.vaultFolder + '/')) continue;
+      const path = prefix + file.path.slice(m.vaultFolder.length + 1);
+      if (!tracked(path)) continue;
+      const text = await this.app.vault.read(file);
+      here.set(path, { hash: fnv1a(text), ver: await gitBlobSha(text) });
+    }
+    return unsentPaths(here, this.settings.syncHashes[repoId] ?? {}, this.settings.pullSHAs[repoId] ?? {}, tracked);
+  }
 
   /** `only` limits the sync to one repo path: nothing else is read, sent or deleted. */
-  async syncRepo(repoId: string, opts?: { force?: boolean; only?: string }): Promise<void> {
+  async syncRepo(repoId: string, opts?: { force?: boolean; only?: string }): Promise<string[]> {
     // A sync writes its state back by path when it ends, so the folder must
     // not change under it.
     const done = this.guard?.hold(repoId);
+    this.active++;
     try {
       // Two syncs of one project would overwrite each other's saved state.
       const run = (this.running.get(repoId) ?? Promise.resolve())
         .catch(() => {})
         .then(() => this.syncHeld(repoId, opts));
       this.running.set(repoId, run);
-      await run;
+      return await run;
     } finally {
+      this.active--;
       done?.();
     }
   }
 
-  private async syncHeld(repoId: string, opts?: { force?: boolean; only?: string }): Promise<void> {
+  // Resolves with what kept it from being complete, if anything did.
+  private async syncHeld(repoId: string, opts?: { force?: boolean; only?: string }): Promise<string[]> {
     const force = opts?.force ?? false;
     const only = opts?.only;
     const wanted = (path: string) => only === undefined || path === only;
     const mapping = this.settings.repoMappings[repoId];
     if (!mapping) throw new Error(`No folder mapping for repo ${repoId}`);
 
+    if (mapping.unavailable) {
+      // Access may be back since the project list was last refreshed.
+      const found = (await this.client.listRepos()).some(r => r.id === repoId);
+      if (!found) {
+        new Notice(`PubObs: "${mapping.repoName}" not synced — it is not available to this account.`, 10000);
+        return ['it is not available to this account'];
+      }
+      delete mapping.unavailable;
+      await this.saveSettings();
+    }
+
     if (!mapping.vaultFolder) {
       new Notice(`PubObs: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
-      return;
+      return [];
     }
 
     if (this.guard) {
@@ -189,7 +254,7 @@ export class SyncManager {
       }
       if (blocked !== null) {
         new Notice(`PubObs: "${mapping.repoName}" not synced — ${blocked}`, 10000);
-        return;
+        return [blocked];
       }
     }
 
@@ -197,12 +262,15 @@ export class SyncManager {
     const { vaultFolder, subfolder } = this.settings.repoMappings[repoId] ?? mapping;
     if (!vaultFolder) {
       new Notice(`PubObs: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
-      return;
+      return [];
     }
 
     // ── Pull phase ──────────────────────────────────────────────────────────────
     const notice = new Notice('PubObs: checking for remote changes…', 0);
     let pullState: Record<string, string> | undefined;
+    const problems: string[] = [];
+    const missed: string[] = []; // paths the server has that did not arrive
+    const incomplete = () => (missed.length > 0 ? [...problems, `could not receive: ${listed(missed)}`] : problems);
     try {
       const remoteFiles = await this.client.listFiles(repoId);
       const storedPullSHAs: Record<string, string> = { ...(this.settings.pullSHAs[repoId] ?? {}) };
@@ -249,9 +317,9 @@ export class SyncManager {
             const localContent = await this.app.vault.read(existingForCheck);
             const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
             if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
-              if (await this.resolveBothChanged(vaultPathForCheck, file, localContent, lastSyncedHash, storedPullSHAs)) {
-                bothChanged.push(file.path);
-              }
+              const outcome = await this.resolveBothChanged(vaultPathForCheck, file, localContent, lastSyncedHash, storedPullSHAs);
+              if (outcome === 'copied') bothChanged.push(file.path);
+              if (outcome === 'failed') missed.push(file.path);
               continue;
             }
           } else if (
@@ -304,6 +372,7 @@ export class SyncManager {
           const reason = e instanceof Error ? e.message : String(e);
           console.error(`[PubObs] failed to check "${file.path}" for pulling: ${reason}`, e);
           new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
+          missed.push(file.path);
         }
       }
 
@@ -328,6 +397,7 @@ export class SyncManager {
         } catch (e) {
           const reason = e instanceof Error ? e.message : String(e);
           console.error(`[PubObs] failed to pull "${file.path}": ${reason}`, e);
+          missed.push(file.path);
           new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
           // A delete-vs-modify restore that failed: never send the stale
           // deletion; the next sync offers the server version again.
@@ -377,9 +447,9 @@ export class SyncManager {
                 const lastSyncedHash = (this.settings.syncHashes[repoId] ?? {})[file.path];
                 if (await hasUnpushedEdits(localContent, lastSyncedHash, storedPullSHAs[file.path])) {
                   // Same "both changed" resolution as notes.
-                  if (await this.resolveBothChanged(vaultPath, file, localContent, lastSyncedHash, storedPullSHAs)) {
-                    bothChanged.push(file.path);
-                  }
+                  const outcome = await this.resolveBothChanged(vaultPath, file, localContent, lastSyncedHash, storedPullSHAs);
+                  if (outcome === 'copied') bothChanged.push(file.path);
+                  if (outcome === 'failed') missed.push(file.path);
                   continue;
                 }
                 await this.app.vault.modify(existing, file.content);
@@ -420,10 +490,12 @@ export class SyncManager {
             } catch (e) {
               const reason = e instanceof Error ? e.message : String(e);
               console.error(`[PubObs] failed to pull data file "${file.path}": ${reason}`, e);
+              missed.push(file.path);
               new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
             }
           }
 
+          missed.push(...skipped.filter(s => wanted(s.path)).map(s => s.path));
           if (skipped.some(s => wanted(s.path))) {
             const names = skipped.filter(s => wanted(s.path)).map(s => `${s.path} (${s.reason === 'too_large' ? 'too large' : 'not text'})`);
             new Notice(`PubObs: ${names.length} data file(s) skipped — ${names.join(', ')}`, 10000);
@@ -449,6 +521,7 @@ export class SyncManager {
           new Notice(`PubObs: data files pulled but sync state not saved — ${reason}`, 10000);
         } else {
           console.error('[PubObs] data file pull failed:', e);
+          problems.push('could not get the data files');
           new Notice(`PubObs: data files not synced — ${reason}`, 10000);
         }
       }
@@ -463,11 +536,20 @@ export class SyncManager {
             incompatible,
             async (notes) => {
               for (const n of notes) {
-                await this.createLocalCopy(vaultFolder, subfolder, n);
+                try {
+                  await this.createLocalCopy(vaultFolder, subfolder, n);
+                } catch (e) {
+                  console.error(`[PubObs] failed to copy "${n.path}":`, e);
+                  new Notice(`PubObs: could not copy "${n.path}" — ${e instanceof Error ? e.message : String(e)}`, 10000);
+                  missed.push(n.path);
+                }
               }
               resolve();
             },
-            resolve,
+            () => {
+              missed.push(...incompatible.map(n => n.path));
+              resolve();
+            },
           ).open();
         });
       }
@@ -478,6 +560,7 @@ export class SyncManager {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       console.error('[PubObs] pull phase failed:', e);
+      problems.push('could not get the latest from the server');
       new Notice(`PubObs: pull failed — ${reason}. Continuing with local push…`, 10000);
     } finally {
       if (pullState) this.settings.pullSHAs[repoId] = pullState;
@@ -670,7 +753,7 @@ export class SyncManager {
       } else {
         new Notice(`PubObs: nothing changed (${skipped} note(s) up to date)`);
       }
-      return;
+      return incomplete();
     }
 
     console.log(`[PubObs] syncing ${syncFiles.length} changed, ${deletedPaths.length} deleted, ${skipped} unchanged, ${failedFiles.length} failed`);
@@ -777,6 +860,7 @@ export class SyncManager {
         new Notice(`PubObs: sync failed — ${reason}`, 10000);
       }
     }
+    return incomplete();
   }
 
   /**
@@ -785,22 +869,22 @@ export class SyncManager {
    * base, so the local version is published by the next successful push.
    * Silent when the server holds this vault's last push or the very same
    * content as the local file; otherwise the server version is first saved
-   * as a conflict copy. Returns true when a conflict copy is in place (the
-   * caller reports it); false when adopted silently, or when the copy could
-   * not be written — then nothing is adopted and the push may 409.
+   * as a conflict copy. Returns 'copied' when a conflict copy is in place (the
+   * caller reports it), 'adopted' when nothing needed saving, and 'failed' when
+   * the copy could not be written — then nothing is adopted and the push may 409.
    */
   private async resolveBothChanged(
     vaultPath: string, remote: { path: string; content: string; sha: string },
     localContent: string, lastSyncedHash: string | undefined, vers: Record<string, string>,
-  ): Promise<boolean> {
-    if (adoptIfServerHoldsLastPush(vers, remote, lastSyncedHash)) return false;
+  ): Promise<'copied' | 'adopted' | 'failed'> {
+    if (adoptIfServerHoldsLastPush(vers, remote, lastSyncedHash)) return 'adopted';
     if (await gitBlobSha(localContent) === remote.sha) {
       vers[remote.path] = remote.sha;
-      return false;
+      return 'adopted';
     }
-    if (!await this.saveConflictCopy(vaultPath, remote)) return false;
+    if (!await this.saveConflictCopy(vaultPath, remote)) return 'failed';
     vers[remote.path] = remote.sha;
-    return true;
+    return 'copied';
   }
 
   /**

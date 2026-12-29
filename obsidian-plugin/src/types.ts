@@ -31,6 +31,9 @@ export interface RepoMapping {
   // Identity of the synced folder, mirrored in its .pubobs marker. Absent on
   // mappings that predate markers; generated on first verification.
   folderId?: string;
+  // The signed-in account does not see this project. The folder and what was
+  // synced are kept, for when an account that does signs in again.
+  unavailable?: boolean;
   // Storage backend, refreshed from /api/repos. Absent = not known: a server
   // that predates the field, or not refreshed yet. Treated as git for the
   // credential UI, and as "not native" for the deletion format.

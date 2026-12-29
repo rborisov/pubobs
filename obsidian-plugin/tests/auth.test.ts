@@ -112,6 +112,16 @@ describe('AuthFlow', () => {
     expect(url).toMatch(/code_challenge=[A-Za-z0-9\-_.~%]+/);
     expect(url).toMatch(/state=[A-Za-z0-9\-_.~%]+/);
   });
+
+  test('waits before switching to the new tokens', async () => {
+    const client = makeClient(goodTokens);
+    const order: string[] = [];
+    client.applyTokens.mockImplementation(() => { order.push('apply'); });
+    const flow = new AuthFlow(client as any, () => 'http://localhost:8080', async () => { order.push('waited'); });
+    await flow.beginAuth();
+    await flow.handleCallback({ code: 'c', state: captureState() }, async () => {}, () => {});
+    expect(order).toEqual(['waited', 'apply']);
+  });
 });
 
 function captureState(): string {

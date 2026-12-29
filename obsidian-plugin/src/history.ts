@@ -9,6 +9,7 @@ export type HistoryTarget = { repoId: string; repoPath: string } | { reason: str
 export function resolveHistoryTarget(filePath: string, settings: PubObsSettings): HistoryTarget {
   for (const [repoId, m] of Object.entries(settings.repoMappings)) {
     if (!m.vaultFolder || !filePath.startsWith(m.vaultFolder + '/')) continue;
+    if (m.unavailable) return { reason: 'This project is not available to this account.' };
     if (!filePath.endsWith('.md') && !isDataFilePath(filePath, parseDataFileExtensions(settings.dataFileExtensions ?? ''))) {
       return { reason: 'History is available only for notes and data files.' };
     }

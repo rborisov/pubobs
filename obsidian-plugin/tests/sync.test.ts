@@ -528,7 +528,7 @@ describe('SyncManager.syncRepo', () => {
       const guard = { hold: () => () => {}, verify: jest.fn().mockRejectedValue(new Error('disk exploded')) };
       const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
 
-      await expect(manager.syncRepo('repo-1')).resolves.toBeUndefined();
+      await expect(manager.syncRepo('repo-1')).resolves.toEqual(['disk exploded']);
 
       expect(client.listFiles).not.toHaveBeenCalled();
       expect(notices().some(n => n.includes('"Test" not synced') && n.includes('disk exploded'))).toBe(true);
@@ -817,7 +817,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
 
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
 
-    await expect(manager.syncRepo('repo-1')).resolves.toBeUndefined();
+    await expect(manager.syncRepo('repo-1')).resolves.toEqual([]);
 
     expect(client.sync).toHaveBeenCalled();
     const syncFiles = (client.sync as jest.Mock).mock.calls[0][1].files;
@@ -1135,7 +1135,7 @@ describe('SyncManager metadata readiness and per-file isolation', () => {
     (client.listDataFiles as jest.Mock).mockRejectedValue(err);
 
     const manager = new SyncManager(app as any, client as any, makeSettings() as any, jest.fn().mockResolvedValue(undefined));
-    await expect(manager.syncRepo('repo-1')).resolves.toBeUndefined();
+    await expect(manager.syncRepo('repo-1')).resolves.toBeDefined();
     return { notices: getNotices(), client };
   }
 

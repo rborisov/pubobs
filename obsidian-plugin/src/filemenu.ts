@@ -16,6 +16,7 @@ export function fileMenu(
 ): FileMenu | null {
   for (const [repoId, m] of Object.entries(settings.repoMappings)) {
     if (!m.vaultFolder || !file.path.startsWith(m.vaultFolder + '/')) continue;
+    if (m.unavailable) return null;
     const relative = file.path.slice(m.vaultFolder.length + 1);
     const repoPath = m.subfolder ? `${m.subfolder.replace(/\/$/, '')}/${relative}` : relative;
     const note = file.extension === 'md';

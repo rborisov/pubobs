@@ -3,7 +3,7 @@ import { App, TFile, setIcon } from 'obsidian';
 import type { BackendClient } from './client';
 import { coalesce } from './coalesce';
 import { isDataFilePath, parseDataFileExtensions } from './datafiles';
-import { accessOf, remoteNewer, signFor, statusOf, Access, ServerCheck, Sign } from './status';
+import { accessOf, remoteNewer, signFor, statusOf, unsentPaths, Access, ServerCheck, Sign } from './status';
 import type { PubObsSettings, RepoMapping } from './types';
 import { fnv1a, gitBlobSha } from './versioning';
 
@@ -128,6 +128,9 @@ export class FolderSigns {
   }
 
   private async signOf(repoId: string, m: RepoMapping): Promise<Sign> {
+    if (m.unavailable) {
+      return { icon: 'lock', color: 'var(--text-faint)', border: '1px solid transparent', label: 'PubObs: not available to this account' };
+    }
     const { app, settings } = this.host;
     const exts = parseDataFileExtensions(settings.dataFileExtensions ?? '');
     // What sync carries; anything else is neither a change nor a deletion.
@@ -137,7 +140,7 @@ export class FolderSigns {
     const vers = settings.pullSHAs[repoId] ?? {};
     const prefix = m.subfolder ? `${m.subfolder.replace(/\/$/, '')}/` : '';
 
-    let changed = false;
+    const here = new Map<string, { hash: string | undefined; ver: string | undefined }>();
     const local = new Map<string, string>(); // repo path → ver of the content here
     for (const file of app.vault.getFiles()) {
       if (!file.path.startsWith(m.vaultFolder + '/')) continue;
@@ -146,14 +149,14 @@ export class FolderSigns {
       // Too large to sync: present, but never a change to send.
       if (!path.endsWith('.md') && file.stat.size > this.maxDataBytes()) {
         local.set(path, vers[path] ?? '');
+        here.set(path, { hash: synced[path], ver: vers[path] });
         continue;
       }
       const h = await this.hashed(file);
       local.set(path, h.ver);
-      if (synced[path] !== h.hash && vers[path] !== h.ver) changed = true;
+      here.set(path, h);
     }
-    // Deleted here and not yet sent.
-    if (Object.keys({ ...synced, ...vers }).some(p => tracked(p) && !local.has(p))) changed = true;
+    const changed = unsentPaths(here, synced, vers, tracked).length > 0;
 
     const r = this.remote(repoId);
     const newer = r.head !== undefined && remoteNewer(r.files, r.skipped, vers, local, tracked);

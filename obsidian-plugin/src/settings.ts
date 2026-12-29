@@ -8,22 +8,30 @@ import { showsGitCredentialUI } from './versioning';
 import { createFolderCommitter } from './folders';
 
 class ConfirmModal extends Modal {
-  constructor(app: App, private message: string, private confirmLabel: string, private onConfirm: () => void) {
+  constructor(
+    app: App, private message: string, private confirmLabel: string,
+    private onConfirm: () => void, private onCancel: () => void = () => {},
+  ) {
     super(app);
   }
 
   onOpen(): void {
-    this.contentEl.createEl('p', { text: this.message });
+    for (const line of this.message.split('\n')) this.contentEl.createEl('p', { text: line });
     new Setting(this.contentEl)
       .addButton(b => b.setButtonText('Cancel').onClick(() => this.close()))
       .addButton(b => b.setButtonText(this.confirmLabel).setWarning().onClick(() => {
+        this.confirmed = true;
         this.close();
         this.onConfirm();
       }));
   }
 
+  private confirmed = false;
+
   onClose(): void {
     this.contentEl.empty();
+    // Cancel, Escape and a click outside all come here.
+    if (!this.confirmed) this.onCancel();
   }
 }
 
@@ -88,24 +96,39 @@ export class PubObsSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    const signedIn = !!this.plugin.settings.accessToken;
+    const signIn = async () => {
+      if (!this.plugin.settings.backendUrl) {
+        new Notice('Set Backend URL first');
+        return;
+      }
+      await this.plugin.authFlow.beginAuth();
+    };
+    const account = new Setting(containerEl)
       .setName('Authentication')
-      .setDesc(this.plugin.settings.accessToken ? 'Authenticated ✓' : 'Not authenticated')
-      .addButton(btn =>
-        btn
-          .setButtonText('Sign in')
-          .setCta()
-          .onClick(async () => {
-            if (!this.plugin.settings.backendUrl) {
-              new Notice('Set Backend URL first');
-              return;
-            }
-            await this.plugin.authFlow.beginAuth();
-          })
-      );
+      .setDesc(signedIn ? 'Authenticated ✓' : 'Not authenticated')
+      .addButton(btn => {
+        btn.setButtonText(signedIn ? 'Switch account' : 'Sign in').setCta();
+        btn.onClick(async () => {
+          if (!signedIn) return signIn();
+          btn.setDisabled(true);
+          try {
+            await this.plugin.switchAccount(problems => this.confirmSwitch(problems));
+          } finally {
+            btn.setDisabled(false);
+          }
+        });
+      });
 
     // One fetch per display, shared by everything that needs the server.
     const server = this.fetchServer();
+    if (signedIn) {
+      void server.then(data => {
+        if (data?.me?.email) account.setDesc(`Signed in as ${data.me.email}`);
+        // Offline, or the session has ended: nothing to sync first.
+        if (!data) account.addButton(b => b.setButtonText('Sign in').onClick(signIn));
+      });
+    }
     const rows = new Map<string, Setting>();
 
     if (this.plugin.settings.accessToken || Object.keys(this.plugin.settings.repoMappings).length > 0) {
@@ -135,12 +158,15 @@ export class PubObsSettingTab extends PluginSettingTab {
         rows.set(repoId, row);
         row
           .setName(mapping.repoName)
-          .setDesc(`Repo ID: ${repoId}`)
+          .setDesc(mapping.unavailable
+            ? 'Not available to this account. Its folder stays linked.'
+            : `Repo ID: ${repoId}`)
           .addText(text => {
             setField = v => text.setValue(v);
             text
               .setPlaceholder('Select vault folder…')
-              .setValue(mapping.vaultFolder);
+              .setValue(mapping.vaultFolder)
+              .setDisabled(!!mapping.unavailable);
             text.inputEl.addEventListener('blur', () => { void commit(text.inputEl.value); });
             text.inputEl.addEventListener('keydown', (e: KeyboardEvent) => {
               if (e.key === 'Enter') { e.preventDefault(); text.inputEl.blur(); }
@@ -220,12 +246,29 @@ export class PubObsSettingTab extends PluginSettingTab {
       async () => {
         try {
           await this.plugin.folderGuard.release(repoId);
+          // Nothing is left to keep for a project this account cannot see.
+          if (this.plugin.settings.repoMappings[repoId]?.unavailable) {
+            delete this.plugin.settings.repoMappings[repoId];
+            await this.plugin.saveSettings();
+          }
         } catch (e: unknown) {
           new Notice('Failed: ' + (e instanceof Error ? e.message : String(e)), 8000);
         }
         this.display();
       },
     ).open();
+  }
+
+  private confirmSwitch(problems: string[]): Promise<boolean> {
+    return new Promise(resolve => {
+      new ConfirmModal(
+        this.app,
+        `Not everything was synced:\n${problems.join('\n')}\nThe files stay in the vault. Switch anyway?`,
+        'Switch anyway',
+        () => resolve(true),
+        () => resolve(false),
+      ).open();
+    });
   }
 
   private async renderConflicts(el: HTMLElement): Promise<void> {

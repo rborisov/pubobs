@@ -413,6 +413,14 @@ admin, none for editor, dashed for read only. Hover for the words; click to
 sync. Server changes are checked at start, after a sync and every 5 minutes,
 and only for projects stored in PubObs.
 
+### Switching accounts
+
+**Switch account** in the plugin settings first syncs every linked project as
+the current user and lists anything it could not send or receive, so you can
+cancel. A project the new account cannot see keeps its folder and sync record
+and is not synced until an account that can see it signs in again; **Unlink**
+removes it. The vault's files are shared by all accounts that use it.
+
 ### File history and rebuilding it
 
 The Obsidian plugin's **Show file history** command lists the versions in which
@@ -425,8 +433,7 @@ updates as you edit. Each tab stays on the note it was opened for; turn on
 **History tab follows the current note** in the plugin settings to have one tab
 that shows whichever note you open.
 
-**Rebuild history** (web UI: the repository page, or the dashboard card for
-editors) recreates the version list from the stored data. Use it after
+**Rebuild history** (web UI: the repository page) recreates the version list from the stored data. Use it after
 restoring the database from a backup, or if history looks incomplete. When the
 server finds storage ahead of its database it refuses new saves until you do.
 
