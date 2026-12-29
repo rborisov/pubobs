@@ -275,6 +275,11 @@ storage.
 
 After first boot, manage storage from the admin panel:
 
+- **New repos are stored on**, on the **Storage** page (instance admin), sets
+  where repos created from then on are kept, whether they are created in the
+  web UI or from Obsidian. It starts as **Local**. A destination chosen there
+  cannot be deleted until you choose another.
+
 - The **Storage** page (instance admin nav) manages the list of S3
   destinations available instance-wide — add, edit, or remove S3
   credentials and view per-destination usage. Changes apply live — no
@@ -310,11 +315,11 @@ How it differs from a git-remote repository:
 - **Content store.** File contents are kept in the content store of the
   repo's storage destination: local disk under `PUBOBS_CONTENT_DIR`
   (`/data/content` in the container) or the `content/` prefix of the assigned
-  S3 destination. A new native repo uses **local disk** unless you assign it an
-  S3 destination. The destination can be set or changed only while the repo
+  S3 destination. A new native repo starts on the default set on the Storage
+  page (**local disk** until you choose one). The destination can be set or changed only while the repo
   has **no stored versions**; after the first version is written it is fixed.
-  So pick the S3 destination for a new native repo on its page **before its
-  first sync**.
+  So to keep one repo somewhere else than the default, change it on its page
+  **before its first sync**.
 - **Encrypted at rest.** Content is encrypted with the server's asset
   encryption key before it is written (see "Back up the server key" below).
 

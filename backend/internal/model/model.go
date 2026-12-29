@@ -177,6 +177,7 @@ type StorageDestination struct {
 	S3Region    string
 	S3UseSSL    bool
 	CreatedAt   time.Time
+	IsDefault   bool // new repos are created on this destination
 }
 
 // Commit is a git log entry returned by the history API.

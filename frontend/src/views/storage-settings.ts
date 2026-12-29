@@ -1,6 +1,6 @@
 import {
   listStorageDestinations, createStorageDestination, updateStorageDestination, deleteStorageDestination,
-  getStorageUsage,
+  getStorageUsage, setDefaultStorage,
   type StorageDestination, type StorageDestinationInput, type StorageUsage,
 } from '../api';
 import { loadingRow } from '../spinner';
@@ -29,12 +29,16 @@ export async function storageSettingsView(): Promise<HTMLElement> {
 
   const hint = document.createElement('p');
   hint.style.cssText = 'margin:0 0 24px;color:#64748b;font-size:0.875rem';
-  hint.textContent = 'Render blobs and media assets are stored locally by default. Add S3-compatible destinations and assign individual repos to them from each repo’s detail page.';
+  hint.textContent = 'Render blobs and media assets are stored locally by default. Add S3-compatible destinations, choose where new repos are created, and move individual repos from each repo’s detail page.';
   wrap.appendChild(hint);
 
   const usageWrap = document.createElement('div');
   usageWrap.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   wrap.appendChild(usageWrap);
+
+  const defaultWrap = document.createElement('div');
+  defaultWrap.style.cssText = 'margin-bottom:24px;font-size:0.875rem';
+  wrap.appendChild(defaultWrap);
 
   const destTitle = document.createElement('h3');
   destTitle.style.cssText = 'font-size:1rem;margin:0 0 12px';
@@ -111,12 +115,54 @@ export async function storageSettingsView(): Promise<HTMLElement> {
     renderDestinations(listWrap, destinations, destUsageById);
   }
 
+  function renderDefault(dests: StorageDestination[]): void {
+    defaultWrap.innerHTML = '';
+    if (dests.length === 0) return;
+
+    const label = document.createElement('label');
+    label.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:600;color:#475569';
+    label.textContent = 'New repos are stored on';
+
+    const select = document.createElement('select');
+    select.style.cssText = 'padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem;font-weight:normal';
+    select.appendChild(new Option('Local', ''));
+    for (const d of dests) select.appendChild(new Option(d.name, d.id));
+    let current = dests.find((d) => d.is_default)?.id ?? '';
+    select.value = current;
+    label.appendChild(select);
+    defaultWrap.appendChild(label);
+
+    const note = document.createElement('div');
+    note.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
+    const explain = 'Applies to repos created from now on, here or in Obsidian. Existing repos stay where they are.';
+    note.textContent = explain;
+    defaultWrap.appendChild(note);
+
+    select.addEventListener('change', async () => {
+      select.disabled = true;
+      note.style.color = '#64748b';
+      try {
+        await setDefaultStorage(select.value || null);
+        current = select.value;
+        for (const d of dests) d.is_default = d.id === current;
+        note.textContent = 'Saved. ' + explain;
+      } catch (e: unknown) {
+        select.value = current;
+        note.style.color = '#c00';
+        note.textContent = e instanceof Error ? e.message : String(e);
+      } finally {
+        select.disabled = false;
+      }
+    });
+  }
+
   function renderDestinations(
     container: HTMLElement,
     dests: StorageDestination[],
     usageById: Map<string, StorageUsage['destinations'][number]>,
   ): void {
     container.innerHTML = '';
+    renderDefault(dests);
 
     if (dests.length === 0) {
       const p = document.createElement('p');

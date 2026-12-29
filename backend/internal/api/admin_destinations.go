@@ -18,12 +18,13 @@ type destinationResponse struct {
 	S3AccessKey string `json:"s3_access_key"`
 	S3Region    string `json:"s3_region"`
 	S3UseSSL    bool   `json:"s3_use_ssl"`
+	IsDefault   bool   `json:"is_default"`
 }
 
 func toDestinationResponse(d *model.StorageDestination) destinationResponse {
 	return destinationResponse{
 		ID: d.ID, Name: d.Name, S3Endpoint: d.S3Endpoint, S3Bucket: d.S3Bucket,
-		S3AccessKey: d.S3AccessKey, S3Region: d.S3Region, S3UseSSL: d.S3UseSSL,
+		S3AccessKey: d.S3AccessKey, S3Region: d.S3Region, S3UseSSL: d.S3UseSSL, IsDefault: d.IsDefault,
 	}
 }
 
@@ -174,6 +175,10 @@ func handleAdminDeleteDestination(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusConflict, "destination in use — reassign its repos first")
 			return
 		}
+		if d, err := deps.Store.GetStorageDestination(r.Context(), id); err == nil && d.IsDefault {
+			writeError(w, http.StatusConflict, "destination is the default for new projects — choose another default first")
+			return
+		}
 		if err := deps.Store.DeleteStorageDestination(r.Context(), id); err != nil {
 			writeError(w, http.StatusInternalServerError, "delete destination failed")
 			return
@@ -183,5 +188,33 @@ func handleAdminDeleteDestination(deps *Deps) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	}
+}
+
+// handleAdminSetDefaultStorage chooses where new repos are created; a null or
+// empty id means local disk. Existing repos do not move.
+func handleAdminSetDefaultStorage(deps *Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims := auth.ClaimsFromContext(r.Context())
+		if !requireAdmin(claims, w) {
+			return
+		}
+		var body struct {
+			ID string `json:"storage_destination_id"`
+		}
+		if err := readJSON(r, &body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+		found, err := deps.Store.SetDefaultStorageDestination(r.Context(), body.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "set default storage failed")
+			return
+		}
+		if !found {
+			writeError(w, http.StatusNotFound, "destination not found")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

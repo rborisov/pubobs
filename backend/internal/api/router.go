@@ -142,6 +142,7 @@ func BuildRouter(deps *Deps) http.Handler {
 		r.Delete("/api/admin/storage-destinations/{id}", handleAdminDeleteDestination(deps))
 		r.Put("/api/admin/repos/{id}/storage", handleAdminAssignRepoStorage(deps))
 		r.Get("/api/admin/storage-usage", handleAdminStorageUsage(deps))
+		r.Put("/api/admin/storage-default", handleAdminSetDefaultStorage(deps))
 	})
 
 	// Public reader (no auth)

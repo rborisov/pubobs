@@ -90,6 +90,7 @@ func Open(dsn string) (*sql.DB, error) {
 		}
 	}
 	for _, alter := range []string{
+		`ALTER TABLE storage_destinations ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE repos ADD COLUMN storage_destination_id TEXT REFERENCES storage_destinations(id)`,
 		`ALTER TABLE repos ADD COLUMN migration_status TEXT NOT NULL DEFAULT 'idle'`,
 		`ALTER TABLE repos ADD COLUMN migration_total INTEGER NOT NULL DEFAULT 0`,

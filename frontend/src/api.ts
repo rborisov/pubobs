@@ -498,6 +498,7 @@ export interface StorageDestination {
   s3_access_key: string;
   s3_region: string;
   s3_use_ssl: boolean;
+  is_default: boolean; // new repos are created here
 }
 
 export interface StorageDestinationInput {
@@ -546,6 +547,19 @@ export async function updateStorageDestination(id: string, input: StorageDestina
 
 export async function deleteStorageDestination(id: string): Promise<void> {
   const resp = await authedFetch(`/api/admin/storage-destinations/${id}`, { method: 'DELETE' });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+    throw new Error((err as { error?: string }).error ?? `HTTP ${resp.status}`);
+  }
+}
+
+/** Where new repos are created; null is local disk. */
+export async function setDefaultStorage(destinationId: string | null): Promise<void> {
+  const resp = await authedFetch('/api/admin/storage-default', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ storage_destination_id: destinationId }),
+  });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
     throw new Error((err as { error?: string }).error ?? `HTTP ${resp.status}`);

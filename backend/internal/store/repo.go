@@ -24,8 +24,8 @@ func (s *Store) CreateRepoWithBackend(ctx context.Context, id, name, remoteURL, 
 		return nil, fmt.Errorf("create repo: content backend is required")
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO repos (id, name, remote_url, encrypted_creds, default_branch, created_at, content_backend)
-		VALUES (?,?,?,?,?,?,?)`,
+		INSERT INTO repos (id, name, remote_url, encrypted_creds, default_branch, created_at, content_backend, storage_destination_id)
+		VALUES (?,?,?,?,?,?,?, (SELECT id FROM storage_destinations WHERE is_default=1 LIMIT 1))`,
 		id, name, remoteURL, encCreds, branch, time.Now().UTC(), backend,
 	)
 	if err != nil {
