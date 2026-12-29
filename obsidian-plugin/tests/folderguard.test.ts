@@ -402,6 +402,21 @@ describe('resolveDuplicate and sync state', () => {
   });
 });
 
+describe('check, before a project exists', () => {
+  it('accepts a free folder and writes nothing', async () => {
+    const s = setup({ 'Notes/a.md': 'x' }, {});
+    expect(await s.guard.check('Notes/')).toEqual({ ok: true });
+    expect(s.v.files).toEqual({ 'Notes/a.md': 'x' });
+    expect(s.save).not.toHaveBeenCalled();
+  });
+  it('refuses a missing folder and a folder another project syncs', async () => {
+    const s = setup({ 'Notes/.pubobs': mkText(mk('r1', 'F1', 'Wiki')) }, { r1: rm('Wiki', 'Notes', 'F1') });
+    expect(await s.guard.check('Fle')).toEqual({ ok: false, reason: 'folder does not exist' });
+    expect((await s.guard.check('Notes')).ok).toBe(false);
+    expect((await s.guard.check('')).ok).toBe(false);
+  });
+});
+
 describe('final review fixes', () => {
   it('claim refuses a missing path with no side effects', async () => {
     const s = setup({}, { r1: rm('Wiki', '') });

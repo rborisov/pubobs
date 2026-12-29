@@ -1,13 +1,14 @@
 import { Modal, Notice, Setting } from 'obsidian';
 import type PubObsPlugin from './main';
 import { FolderSuggest } from './foldersuggest';
+import { createLinkedProject } from './projects';
 import type { RepoInfo } from './types';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class NewProjectModal extends Modal {
   private name = '';
-  private folder = '';
+  private folderInput?: HTMLInputElement;
 
   constructor(private plugin: PubObsPlugin, private done: () => void) {
     super(plugin.app);
@@ -22,21 +23,21 @@ export class NewProjectModal extends Modal {
       .setName('Vault folder')
       .setDesc('The notes in this folder are synced to the project.')
       .addText(t => {
-        t.setPlaceholder('Select vault folder…').onChange(v => { this.folder = v.trim(); });
-        new FolderSuggest(this.app, t.inputEl).onSelect(f => {
-          t.setValue(f.path);
-          this.folder = f.path;
-        });
+        t.setPlaceholder('Select vault folder…');
+        this.folderInput = t.inputEl;
+        new FolderSuggest(this.app, t.inputEl);
       });
     new Setting(this.contentEl)
       .addButton(b => b.setButtonText('Create').setCta().onClick(async () => {
-        if (!this.name || !this.folder) {
+        // Read what the field shows: the picker fills it without a change event.
+        const folder = this.folderInput?.value.trim() ?? '';
+        if (!this.name || !folder) {
           new Notice('Enter a name and pick a folder');
           return;
         }
         b.setDisabled(true);
         try {
-          await this.create();
+          if (!await this.create(folder)) b.setDisabled(false);
         } catch (e) {
           new Notice(`PubObs: could not create the project — ${errText(e)}`, 8000);
           b.setDisabled(false);
@@ -44,21 +45,24 @@ export class NewProjectModal extends Modal {
       }));
   }
 
-  private async create(): Promise<void> {
-    const { id } = await this.plugin.client.createRepo(this.name);
-    // The project exists from here on: a failure below must not invite a
-    // second Create.
-    this.close();
-    try {
-      await this.plugin.refreshRepoList();
-      const linked = await this.plugin.folderGuard.claim(id, this.folder);
-      new Notice(linked.ok
-        ? `PubObs: created "${this.name}". Sync to publish the folder.`
-        : `PubObs: created "${this.name}", but the folder was not linked — ${linked.reason}`, 8000);
-    } catch (e) {
-      new Notice(`PubObs: created "${this.name}", but linking it failed — ${errText(e)}. Use "Refresh repo list".`, 8000);
+  /** False when nothing was created, so the dialog stays for another try. */
+  private async create(folder: string): Promise<boolean> {
+    const result = await createLinkedProject({
+      check: f => this.plugin.folderGuard.check(f),
+      create: name => this.plugin.client.createRepo(name),
+      refresh: () => this.plugin.refreshRepoList(),
+      claim: (id, f) => this.plugin.folderGuard.claim(id, f),
+    }, this.name, folder);
+    if (!result.created) {
+      new Notice(`PubObs: ${result.reason}`, 8000);
+      return false;
     }
+    this.close();
+    new Notice(result.unlinked
+      ? `PubObs: created "${this.name}", but the folder was not linked — ${result.unlinked}`
+      : `PubObs: created "${this.name}". Sync to publish the folder.`, 8000);
     this.done();
+    return true;
   }
 
   onClose(): void {

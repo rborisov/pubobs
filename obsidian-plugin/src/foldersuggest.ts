@@ -16,8 +16,10 @@ export class FolderSuggest extends AbstractInputSuggest<TFolder> {
     el.setText(folder.path);
   }
 
-  selectSuggestion(folder: TFolder): void {
+  selectSuggestion(folder: TFolder, evt: MouseEvent | KeyboardEvent): void {
     this.setValue(folder.path);
+    // The base class is what runs the onSelect callbacks.
+    super.selectSuggestion(folder, evt);
     this.close();
   }
 }

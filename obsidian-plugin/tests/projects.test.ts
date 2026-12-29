@@ -1,7 +1,7 @@
 const mockRequestUrl = jest.fn();
 jest.mock('obsidian', () => ({ requestUrl: (...a: any[]) => mockRequestUrl(...a) }));
 
-import { canCreate, canEdit, canRename } from '../src/projects';
+import { canCreate, canEdit, canRename, createLinkedProject } from '../src/projects';
 import { BackendClient } from '../src/client';
 import { DEFAULT_SETTINGS } from '../src/types';
 import type { Me, RepoInfo } from '../src/types';
@@ -66,5 +66,37 @@ describe('project requests', () => {
     mockRequestUrl.mockReset();
     mockRequestUrl.mockResolvedValue({ status: 204, get json(): unknown { throw new SyntaxError('empty'); }, text: '' });
     await expect(client.setGuestAccess('r1', false)).resolves.toBeUndefined();
+  });
+});
+
+describe('createLinkedProject', () => {
+  const deps = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      check: jest.fn(async (_f: string) => ({ ok: true }) as { ok: true } | { ok: false; reason: string }),
+      create: jest.fn(async (name: string) => { calls.push(`create ${name}`); return { id: 'r9' }; }),
+      refresh: jest.fn(async () => { calls.push('refresh'); }),
+      claim: jest.fn(async (id: string, folder: string) => { calls.push(`claim ${id} ${folder}`); return { ok: true } as { ok: true } | { ok: false; reason: string }; }),
+    };
+  };
+
+  it('creates, then links the folder', async () => {
+    const d = deps();
+    expect(await createLinkedProject(d, 'Fleet', 'Notes/Fleet')).toEqual({ created: true });
+    expect(d.calls).toEqual(['create Fleet', 'refresh', 'claim r9 Notes/Fleet']);
+  });
+  it('creates nothing when the folder cannot be linked', async () => {
+    const d = deps();
+    d.check.mockResolvedValue({ ok: false, reason: 'folder does not exist' });
+    expect(await createLinkedProject(d, 'Fleet', 'Fle')).toEqual({ created: false, reason: 'folder does not exist' });
+    expect(d.calls).toEqual([]);
+  });
+  it('says the project exists when linking fails afterwards', async () => {
+    const d = deps();
+    d.claim.mockResolvedValue({ ok: false, reason: 'no space' });
+    expect(await createLinkedProject(d, 'Fleet', 'F')).toEqual({ created: true, unlinked: 'no space' });
+    d.refresh.mockRejectedValue(new Error('offline'));
+    expect(await createLinkedProject(d, 'Fleet', 'F')).toEqual({ created: true, unlinked: 'offline' });
   });
 });

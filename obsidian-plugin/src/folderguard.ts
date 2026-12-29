@@ -93,16 +93,15 @@ export class FolderGuard {
     } catch { /* leave it */ }
   }
 
-  claim(repoId: string, folder: string): Promise<Result> {
-    return this.lock(async (): Promise<Result> => this.isBusy(repoId)
-      ? { ok: false, reason: BUSY }
-      : this.claimUnlocked(repoId, folder));
+  /** Whether a project that does not exist yet could be linked to folder. */
+  check(folder: string): Promise<Result> {
+    return this.lock(async (): Promise<Result> => {
+      const r = await this.candidate('', norm(folder));
+      return r.ok ? { ok: true } : r;
+    });
   }
 
-  private async claimUnlocked(repoId: string, folder: string): Promise<Result> {
-    const mapping = this.settings.repoMappings[repoId];
-    if (!mapping) return { ok: false, reason: 'Unknown repository.' };
-    const path = norm(folder);
+  private async candidate(repoId: string, path: string): Promise<ReturnType<typeof checkCandidate>> {
     if (!path) return { ok: false, reason: 'Pick a folder inside the vault.' };
 
     try {
@@ -117,8 +116,20 @@ export class FolderGuard {
       return { ok: false, reason: `Could not check the folder: ${(e as Error)?.message ?? e}` };
     }
 
-    const found = await this.fresh();
-    const check = checkCandidate(path, found, this.settings.repoMappings, repoId);
+    return checkCandidate(path, await this.fresh(), this.settings.repoMappings, repoId);
+  }
+
+  claim(repoId: string, folder: string): Promise<Result> {
+    return this.lock(async (): Promise<Result> => this.isBusy(repoId)
+      ? { ok: false, reason: BUSY }
+      : this.claimUnlocked(repoId, folder));
+  }
+
+  private async claimUnlocked(repoId: string, folder: string): Promise<Result> {
+    const mapping = this.settings.repoMappings[repoId];
+    if (!mapping) return { ok: false, reason: 'Unknown repository.' };
+    const path = norm(folder);
+    const check = await this.candidate(repoId, path);
     if (!check.ok) return check;
 
     const oldPath = norm(mapping.vaultFolder);
