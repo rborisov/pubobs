@@ -690,6 +690,11 @@ export async function listSnapshots(repoId: string, limit = 20): Promise<Snapsho
   return json<Snapshot[]>(await authedFetch(`/api/repos/${repoId}/snapshots?limit=${limit}`));
 }
 
+/** Recreates a PubObs repo's version history from its stored data. */
+export async function rebuildHistory(repoId: string): Promise<{ read: number; restored: number }> {
+  return json(await authedFetch(`/api/repos/${repoId}/history/rebuild`, { method: 'POST' }, 5 * 60 * 1000));
+}
+
 /** Downloads export.zip (needs the bearer header, so fetch -> blob -> anchor). */
 export async function downloadRepoBackup(repoId: string, repoName: string): Promise<void> {
   const resp = await authedFetch(`/api/repos/${repoId}/export.zip`, {}, 5 * 60 * 1000);

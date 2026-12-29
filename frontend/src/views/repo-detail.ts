@@ -5,7 +5,7 @@ import {
   type Repo, type RepoAccess, type User, type StorageDestination,
 } from '../api';
 import { navigate } from '../router';
-import { isNative, storageBadge, openMigrateDialog, wireBackupButton, versionsSection } from './native';
+import { isNative, storageBadge, openMigrateDialog, wireBackupButton, versionsSection, wireRebuildButton } from './native';
 
 export async function repoDetailView(id: string): Promise<HTMLElement> {
   const wrap = document.createElement('div');
@@ -95,6 +95,13 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     wireBackupButton(backupBtn, backupErr, repo);
     backupRow.appendChild(backupBtn);
     backupRow.appendChild(backupErr);
+    const rebuildBtn = mkBtn('Rebuild history', 'ghost');
+    rebuildBtn.style.marginLeft = '8px';
+    const rebuildMsg = document.createElement('div');
+    rebuildMsg.style.cssText = 'font-size:0.8rem;display:none;margin-top:8px';
+    wireRebuildButton(rebuildBtn, rebuildMsg, repo.id);
+    backupBtn.insertAdjacentElement('afterend', rebuildBtn);
+    backupRow.appendChild(rebuildMsg);
     wrap.appendChild(backupRow);
     wrap.appendChild(versionsSection(repo.id, users, (count) => {
       nativeHasVersions = count > 0;

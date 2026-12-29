@@ -1,4 +1,5 @@
 import { listRepos, type Me, type Repo } from '../api';
+import { isNative, wireRebuildButton } from './native';
 
 export async function dashboardView(me: Me): Promise<HTMLElement> {
   const wrap = document.createElement('div');
@@ -64,6 +65,16 @@ function repoCard(repo: Repo, _me: Me): HTMLElement {
   actions.appendChild(readBtn);
 
   card.appendChild(actions);
+
+  if (isEditor && isNative(repo)) {
+    const rebuildBtn = mkBtn('Rebuild history', 'primary');
+    rebuildBtn.style.cssText = 'padding:8px 16px;background:none;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:0.875rem';
+    const rebuildMsg = document.createElement('div');
+    rebuildMsg.style.cssText = 'font-size:0.8rem;display:none;margin-top:8px';
+    wireRebuildButton(rebuildBtn, rebuildMsg, repo.id);
+    actions.appendChild(rebuildBtn);
+    card.appendChild(rebuildMsg);
+  }
 
   if (isEditor) {
     card.appendChild(syncSection(repo));

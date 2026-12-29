@@ -3,7 +3,7 @@
 // the backup download and the read-only versions list.
 import {
   migrateRepoToNative, startMigrateJob, getLatestMigrateJob, getMigrateJob,
-  listSnapshots, downloadRepoBackup,
+  listSnapshots, downloadRepoBackup, rebuildHistory,
   type MigrateOptions, type MigrateResult, type MigrateJob, type Snapshot, type User,
 } from '../api';
 import { createSpinner } from '../spinner';
@@ -231,6 +231,31 @@ export function wireBackupButton(button: HTMLButtonElement, errEl: HTMLElement, 
       errEl.textContent = errText(e);
       errEl.style.display = 'block';
     } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  });
+}
+
+// ---- history rebuild ----
+
+/** Wires a button that rebuilds version history; the outcome goes to `msgEl`. */
+export function wireRebuildButton(button: HTMLButtonElement, msgEl: HTMLElement, repoId: string): void {
+  const original = button.textContent ?? 'Rebuild history';
+  button.title = 'Recreate the version history from stored data. Use it after restoring the database, or if history looks incomplete.';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Rebuilding…';
+    msgEl.style.display = 'none';
+    try {
+      const res = await rebuildHistory(repoId);
+      msgEl.style.color = '#166534';
+      msgEl.textContent = `Read ${res.read} version(s), restored ${res.restored}.`;
+    } catch (e: unknown) {
+      msgEl.style.color = '#c00';
+      msgEl.textContent = errText(e);
+    } finally {
+      msgEl.style.display = 'block';
       button.disabled = false;
       button.textContent = original;
     }

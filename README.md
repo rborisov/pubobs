@@ -387,6 +387,18 @@ The per-repo endpoint is `POST /api/admin/repos/{id}/migrate-native` with
   in the restored version keep their entries and renders in the web reader
   (they are not pruned in v1).
 
+### File history and rebuilding it
+
+The Obsidian plugin's **Show file history** command lists the versions in which
+a file changed, shows the differences and restores one into your vault; the
+next sync publishes it. History is available for repositories stored in
+PubObs only.
+
+**Rebuild history** (web UI: the repository page, or the dashboard card for
+editors) recreates the version list from the stored data. Use it after
+restoring the database from a backup, or if history looks incomplete. When the
+server finds storage ahead of its database it refuses new saves until you do.
+
 ### Back up the server key and the database
 
 > **Important: PubObs does not back these up for you.** The content store is
@@ -416,6 +428,14 @@ change, but the database does). If you use local content storage also back up
 `./data/content:/data/content`, which the shipped docker-compose.yml and installer set up), and the `renders/` and `assets/` data as you
 did before. Content stored in S3 is covered by your S3 provider's own
 durability and backups.
+
+What **Rebuild history** cannot do:
+
+- It needs the database, with the encryption key. It cannot recover content
+  whose database is lost.
+- After restoring an older backup, if storage is only one version ahead, that
+  version is lost at the next save.
+- Repositories created after the backup are not brought back.
 
 ### Limitations
 
