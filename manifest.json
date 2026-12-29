@@ -1,7 +1,7 @@
 {
   "id": "pubobs",
   "name": "PubObs",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "minAppVersion": "1.4.0",
   "description": "Collaborative publishing via Git",
   "author": "PubObs",
