@@ -56,6 +56,10 @@ This pulls the latest binary from GitHub, rebuilds the Docker image, and restart
 
 > **Note:** Piping directly to bash (`curl | bash --update`) does not work — save the script first, then run it.
 
+From a checkout on your own machine, `./deploy.sh user@server` does the same
+over SSH after backing up the database (needs `sqlite3` on the server). It
+refuses to run unless `main` matches `origin/main`.
+
 ### In-app self-update (admin UI)
 
 Instance admins can also trigger an equivalent update from the **Updates**
