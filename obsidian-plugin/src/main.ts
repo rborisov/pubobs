@@ -2,6 +2,7 @@ import { Plugin, Notice, TAbstractFile, TFile, TFolder } from 'obsidian';
 import { HISTORY_VIEW, HistoryView, canHaveHistory, openHistory } from './historyview';
 import { resolveHistoryTarget } from './history';
 import { fileMenu, type FileAction } from './filemenu';
+import { FolderSigns } from './foldersign';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
@@ -20,6 +21,8 @@ export default class PubObsPlugin extends Plugin {
   folderGuard!: FolderGuard;
   private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   private settingTab!: PubObsSettingTab;
+  private signs: FolderSigns | null = null;
+  private signTimer: ReturnType<typeof setTimeout> | null = null;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -66,6 +69,7 @@ export default class PubObsPlugin extends Plugin {
         new Notice(`PubObs: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
       }
       await reconcile();
+      this.startFolderSigns();
     });
 
     this.registerObsidianProtocolHandler('pubobs-callback', async params => {
@@ -149,6 +153,36 @@ export default class PubObsPlugin extends Plugin {
   onunload(): void {
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.reconcileTimer = null;
+    if (this.signTimer) clearTimeout(this.signTimer);
+    this.signTimer = null;
+    this.signs?.destroy();
+    this.signs = null;
+  }
+
+  private startFolderSigns(): void {
+    this.signs = new FolderSigns({
+      app: this.app,
+      client: this.client,
+      settings: this.settings,
+      sync: id => void this.syncOne(id),
+    });
+    const changed = () => this.redrawSignsSoon();
+    this.registerEvent(this.app.vault.on('modify', changed));
+    this.registerEvent(this.app.vault.on('create', changed));
+    this.registerEvent(this.app.vault.on('delete', changed));
+    this.registerEvent(this.app.vault.on('rename', changed));
+    // The explorer can be opened or rebuilt at any time.
+    this.registerEvent(this.app.workspace.on('layout-change', () => this.signs?.paint()));
+    this.registerInterval(window.setInterval(() => void this.signs?.check(), 5 * 60 * 1000));
+    void this.signs.check();
+  }
+
+  private redrawSignsSoon(): void {
+    if (this.signTimer) clearTimeout(this.signTimer);
+    this.signTimer = setTimeout(() => {
+      this.signTimer = null;
+      void this.signs?.update();
+    }, 1000);
   }
 
   private async syncAllRepos(opts?: { force?: boolean }): Promise<void> {
@@ -167,6 +201,7 @@ export default class PubObsPlugin extends Plugin {
       new Notice(`PubObs sync failed (${repoId}): ` + (e instanceof Error ? e.message : String(e)));
     }
     this.refreshHistoryTabs();
+    void this.signs?.check();
   }
 
   private showHistory(file: TFile): void {
@@ -191,6 +226,9 @@ export default class PubObsPlugin extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    // A folder may have been linked or unlinked. A newly linked one has not
+    // been asked about yet; an unchanged project costs one request.
+    this.redrawSignsSoon();
   }
 
   // resolveActiveNoteTarget determines whether the active file maps to a
@@ -255,5 +293,6 @@ export default class PubObsPlugin extends Plugin {
     // The refresh must never fail because of the marker scan.
     try { await this.folderGuard.bootstrap(); } catch (e) { console.error('[PubObs] marker bootstrap failed:', e); }
     await this.saveSettings();
+    void this.signs?.check();
   }
 }

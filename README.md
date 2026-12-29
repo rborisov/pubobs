@@ -404,6 +404,15 @@ Right-click a file in a project folder (or open a note's **⋯** menu) for
 The share link appears once a note has been synced, and history for projects
 stored in PubObs.
 
+### The sign on project folders
+
+In the file list, a synced folder carries one icon. Shape and colour give the
+state: ✓ up to date, ↑ you have changes, ↓ the server has a newer version,
+↕ both, ? the server cannot be reached. The ring gives your access: solid for
+admin, none for editor, dashed for read only. Hover for the words; click to
+sync. Server changes are checked at start, after a sync and every 5 minutes,
+and only for projects stored in PubObs.
+
 ### File history and rebuilding it
 
 The Obsidian plugin's **Show file history** command lists the versions in which

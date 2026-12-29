@@ -52,6 +52,14 @@ func handleListRepos(deps *Deps) http.HandlerFunc {
 			OwnerEmail           *string `json:"owner_email"`
 			StrictCredentials    bool    `json:"strict_credentials"`
 			ContentBackend       string  `json:"content_backend"`
+			// HeadSeq is the newest version of a project stored here; null for
+			// a git-remote one.
+			HeadSeq *int64 `json:"head_seq"`
+		}
+		heads, err := deps.Store.SnapshotHeads(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "list repos failed")
+			return
 		}
 		// Resolve owner emails once per distinct owner for the list's Owner
 		// column, so the UI needn't load the full user directory to show them.
@@ -88,8 +96,14 @@ func handleListRepos(deps *Deps) http.HandlerFunc {
 			if deps.Cache != nil && repo.ContentBackend != contentBackendNative {
 				isCloned = deps.Cache.IsCloned(repo.ID)
 			}
+			var headSeq *int64
+			if repo.ContentBackend == contentBackendNative {
+				head := heads[repo.ID]
+				headSeq = &head
+			}
 			out[i] = repoResp{
-				ID: repo.ID, Name: repo.Name, RemoteURL: repo.RemoteURL,
+				HeadSeq: headSeq,
+				ID:      repo.ID, Name: repo.Name, RemoteURL: repo.RemoteURL,
 				DefaultBranch: repo.DefaultBranch, IsCloned: isCloned,
 				Role: role, AllowGuest: repo.AllowGuest,
 				StorageDestinationID: repo.StorageDestinationID, MigrationStatus: repo.MigrationStatus,

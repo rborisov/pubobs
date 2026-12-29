@@ -48,6 +48,7 @@ export interface RepoInfo {
   role?: string;            // the caller's role on the project
   owner_user_id?: string | null;
   allow_guest?: boolean;    // readable without signing in
+  head_seq?: number | null; // newest version stored by the server; absent for git projects and older servers
 }
 
 export interface Me {

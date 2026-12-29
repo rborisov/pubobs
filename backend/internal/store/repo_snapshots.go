@@ -24,6 +24,26 @@ func (s *Store) SnapshotHead(ctx context.Context, repoID string) (int64, error) 
 	return head, nil
 }
 
+// SnapshotHeads returns the highest recorded seq of each repo that has one, in
+// one query for the repo list.
+func (s *Store) SnapshotHeads(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT repo_id, MAX(seq) FROM repo_snapshots GROUP BY repo_id`)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot heads: %w", err)
+	}
+	defer rows.Close()
+	heads := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var seq int64
+		if err := rows.Scan(&id, &seq); err != nil {
+			return nil, fmt.Errorf("snapshot heads: %w", err)
+		}
+		heads[id] = seq
+	}
+	return heads, rows.Err()
+}
+
 // AppendSnapshot records a snapshot, returning ErrSeqTaken if its seq exists.
 func (s *Store) AppendSnapshot(ctx context.Context, row model.SnapshotRow) error {
 	if row.CreatedAt.IsZero() {
