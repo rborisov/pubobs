@@ -54,6 +54,10 @@ describe('project requests', () => {
       name: 'Renamed', remote_url: 'https://x.test/r.git', default_branch: 'main', username: '', password: '',
     }]);
   });
+  it('sends no remote for a project stored in PubObs', async () => {
+    const [, , body] = await sent(() => client.updateRepo(repo({ remote_url: 'https://x.test/old.git' }), 'Renamed'));
+    expect(body.remote_url).toBe('');
+  });
   it('sets guest access', async () => {
     expect(await sent(() => client.setGuestAccess('r1', true)))
       .toEqual(['PUT', '/api/admin/repos/r1/guest-access', { allow_guest: true }]);

@@ -92,12 +92,12 @@ jest.mock('obsidian', () => ({
   },
 }));
 
-import { repoPathToVaultPath, SyncManager, semverGte, injectPluginFrontmatter, parseFrontmatterPlugins } from '../src/sync';
+import { repoPathToVaultPath, SyncManager, storedForm, semverGte, injectPluginFrontmatter, parseFrontmatterPlugins } from '../src/sync';
 import { renderNoteToHTML } from '../src/renderer';
 import { BackendClient } from '../src/client';
 import { gitBlobSha } from '../src/versioning';
 import { FolderGuard } from '../src/folderguard';
-import { restoreVersion } from '../src/history';
+import { restoreVersion, stripPluginBlock } from '../src/history';
 
 // FNV-1a 32-bit, mirroring sync.ts's private fnv1a() exactly — needed here
 // because the pull's overwrite protection compares fnv1a(localContent)
@@ -510,7 +510,7 @@ describe('SyncManager.syncRepo', () => {
       const app = makeMockApp();
       const client = makeMockClient();
       const settings = makeSettings();
-      const guard = { verify: jest.fn().mockResolvedValue({ ok: false, reason: 'marker mismatch' }) };
+      const guard = { hold: () => () => {}, verify: jest.fn().mockResolvedValue({ ok: false, reason: 'marker mismatch' }) };
       const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
 
       await manager.syncRepo('repo-1');
@@ -525,7 +525,7 @@ describe('SyncManager.syncRepo', () => {
       const app = makeMockApp();
       const client = makeMockClient();
       const settings = makeSettings();
-      const guard = { verify: jest.fn().mockRejectedValue(new Error('disk exploded')) };
+      const guard = { hold: () => () => {}, verify: jest.fn().mockRejectedValue(new Error('disk exploded')) };
       const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard as any);
 
       await expect(manager.syncRepo('repo-1')).resolves.toBeUndefined();
@@ -539,6 +539,7 @@ describe('SyncManager.syncRepo', () => {
       const client = makeMockClient();
       const settings = makeSettings();
       const guard = {
+        hold: () => () => {},
         verify: jest.fn().mockImplementation(async () => {
           settings.repoMappings['repo-1'].vaultFolder = '';
           return { ok: true };
@@ -558,6 +559,7 @@ describe('SyncManager.syncRepo', () => {
       const client = makeMockClient([{ path: 'notes/foo.md', content: '# Foo', sha: 'abc' }]);
       const settings = makeSettings();
       const guard = {
+        hold: () => () => {},
         verify: jest.fn().mockImplementation(async () => {
           settings.repoMappings['repo-1'].vaultFolder = 'Moved';
           return { ok: true };
@@ -1397,25 +1399,58 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
     return new FolderGuard(fs, settings as any, async () => {}, async () => {}, () => {});
   }
 
-  test('a restored old version is pushed, not pulled over', async () => {
-    const { app, contents } = makeVault({ 'Published/notes/a.md': '# v2' });
-    const sha = await gitBlobSha('# v2');
-    const client = makeClient([{ path: 'notes/a.md', content: '# v2', sha }]);
-    const settings = makeSettings({ 'notes/a.md': sha }, { 'notes/a.md': fnv1aForTest('# v2') });
+  // Restores `old` into the note; `newest` is what the history window lists first.
+  async function restore(contents: Map<string, string>, settings: any, old: string, newest: string) {
     await restoreVersion({
+      settings, repoId: 'repo-1', repoPath: 'notes/a.md',
+      saveSettings: async () => {},
       read: async () => contents.get('Published/notes/a.md')!,
       write: async text => { contents.set('Published/notes/a.md', text); },
       confirm: async () => false,
-      lastSyncedHash: settings.syncHashes['repo-1']['notes/a.md'],
-      knownVer: settings.pullSHAs['repo-1']['notes/a.md'],
-    }, '# v1');
+      newest: async () => newest,
+    }, old);
+  }
+
+  test.each([
+    ['the server has not moved', '# v2', '# v2', '# v2', '# v1'],
+    ['a colleague published a newer version', '# v2', '# v3', '# v2', '# v2'],
+    ['the last push failed after a pull', '# v2', '# v2', '# v1', '# v1'],
+  ])('a restored version is pushed, not pulled over: %s', async (_name, local, newest, lastPushed, old) => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': local });
+    const newestSha = await gitBlobSha(newest);
+    const client = makeClient([{ path: 'notes/a.md', content: newest, sha: newestSha }]);
+    const settings = makeSettings({ 'notes/a.md': await gitBlobSha(local) }, { 'notes/a.md': fnv1aForTest(lastPushed) });
+    await restore(contents, settings, old, newest);
     const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
 
     await manager.syncRepo('repo-1');
 
-    expect(contents.get('Published/notes/a.md')).toBe('# v1');
-    expect(payloadOf(client).files[0]).toMatchObject({ path: 'notes/a.md', base_ver: sha });
-    expect(payloadOf(client).files[0].md_content).toContain('# v1');
+    expect([...contents.keys()]).toEqual(['Published/notes/a.md']);
+    expect(contents.get('Published/notes/a.md')).toBe(old);
+    expect(payloadOf(client).files[0]).toMatchObject({ path: 'notes/a.md', base_ver: newestSha });
+    expect(payloadOf(client).files[0].md_content).toContain(old);
+  });
+
+  test('the folder cannot be unlinked or relinked while its sync is running', async () => {
+    const { app } = makeVault({ 'Published/notes/a.md': '# New' });
+    const client = makeClient();
+    const settings = makeSettings();
+    const guard = guardFor(settings);
+    const during: unknown[] = [];
+    client.sync.mockImplementation(async () => {
+      during.push(await guard.claim('repo-1', 'Empty'));
+      during.push(await guard.release('repo-1').then(() => 'released', (e: Error) => e.message));
+      return { commit_sha: 'abc1234', note_keys: {} };
+    });
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined), guard);
+
+    await manager.syncRepo('repo-1');
+
+    const busy = 'A sync of this project is running; try again when it finishes.';
+    expect(during).toEqual([{ ok: false, reason: busy }, busy]);
+    expect(settings.repoMappings['repo-1'].vaultFolder).toBe('Published');
+    expect(guard.isBusy('repo-1')).toBe(false);
+    expect((await guard.claim('repo-1', 'Empty')).ok).toBe(true);
   });
 
   test('unlink then link an empty folder deletes nothing on the server', async () => {
@@ -2149,5 +2184,14 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
     const p = payloadOf(client);
     expect(p.data_files.map((d: { path: string }) => d.path)).toEqual(['pic.svg']);
     expect(p.assets.map((a: { path: string }) => a.path)).toEqual(['img.png', '_pubobs/obsidian.css']);
+  });
+});
+
+describe('stored form of a note', () => {
+  test('differs from the local file only by the block that is stripped again', () => {
+    const local = '```dataviewjs\ndv.list([])\n```\n';
+    const stored = storedForm(local, { dataview: { version: '1.2.3' } });
+    expect(stored).toContain('pubobs-plugins');
+    expect(stripPluginBlock(stored)).toBe(local);
   });
 });

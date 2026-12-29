@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -70,7 +71,7 @@ func writeContentError(w http.ResponseWriter, err error) {
 	case errors.Is(err, contentstore.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
 	case errors.Is(err, contentstore.ErrHistoryBehind):
-		writeError(w, http.StatusServiceUnavailable, historyBehindMessage)
+		writeError(w, http.StatusConflict, historyBehindMessage)
 	case errors.Is(err, contentstore.ErrContention):
 		writeError(w, http.StatusServiceUnavailable, "too much contention, retry")
 	default:
@@ -138,7 +139,7 @@ func handleReadSnapshotFile(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid seq")
 			return
 		}
-		data, ref, err := cs.ReadFile(r.Context(), repoID, seq, chi.URLParam(r, "*"))
+		data, ref, err := cs.ReadFile(r.Context(), repoID, seq, wildcardPath(r))
 		if err != nil {
 			writeContentError(w, err)
 			return
@@ -181,4 +182,17 @@ func handleRestore(deps *Deps) http.HandlerFunc {
 		deps.Store.TouchLastUsedAt(r.Context(), repoID)
 		writeJSON(w, http.StatusOK, map[string]int64{"seq": seq})
 	}
+}
+
+// wildcardPath is the route's "*" part, decoded. chi routes on RawPath when a
+// URL has one, and then leaves the parameter percent-encoded.
+func wildcardPath(r *http.Request) string {
+	p := chi.URLParam(r, "*")
+	if r.URL.RawPath == "" {
+		return p
+	}
+	if decoded, err := url.PathUnescape(p); err == nil {
+		return decoded
+	}
+	return p
 }

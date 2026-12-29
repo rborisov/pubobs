@@ -498,3 +498,30 @@ func TestAdminUpdateRepo_emptyNameRejected(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Repo", repo.Name)
 }
+
+func TestAdminUpdateRepo_storedCredentialsStayOnTheirHost(t *testing.T) {
+	cases := map[string]struct {
+		remote string
+		kept   bool
+	}{
+		"another path":   {"https://x.com/other.git", true},
+		"another host":   {"https://evil.test/r.git", false},
+		"plain http":     {"http://x.com/r.git", false},
+		"scp-like other": {"git@evil.test:r.git", false},
+	}
+	for name, c := range cases {
+		deps := newTestDeps(t)
+		userID, repoID := setupUserAdminWithRepo(t, deps)
+		enc, err := auth.EncryptCreds(deps.Config.SecretKey, `{"username":"u","password":"p"}`)
+		require.NoError(t, err)
+		require.NoError(t, deps.Store.UpdateRepo(context.Background(), repoID, "Repo", "https://x.com/r.git", enc, "main"))
+
+		rr := updateRepoReq(t, deps, userID, repoID, `{"name":"R","remote_url":"`+c.remote+`"}`)
+		if rr.Code != http.StatusNoContent {
+			continue // refused outright: nothing changed, nothing leaks
+		}
+		repo, err := deps.Store.GetRepo(context.Background(), repoID)
+		require.NoError(t, err)
+		require.Equal(t, c.kept, repo.EncryptedCreds != "", name)
+	}
+}

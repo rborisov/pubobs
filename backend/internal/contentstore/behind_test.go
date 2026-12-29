@@ -86,10 +86,10 @@ func TestCommit_failsWhenStorageAheadCheckCannotRead(t *testing.T) {
 	before := manifestBytes(t, e.inner, 2)
 	third, err := manifestKey(3)
 	require.NoError(t, err)
-	s := New(readFails{RenderStore: e.inner, substr: third}, e.idx)
+	s := New(readFails{RenderStore: e.fs, substr: third}, e.idx)
 
 	_, err = s.Commit(context.Background(), "r1", []Change{{Path: "a.md", Content: []byte("new")}}, "u", "m", false)
 
-	require.Error(t, err)
+	require.ErrorContains(t, err, "injected read failure")
 	require.Equal(t, before, manifestBytes(t, e.inner, 2))
 }

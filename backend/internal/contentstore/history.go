@@ -101,19 +101,28 @@ func (s *Store) Rebuild(ctx context.Context, repoID string) (RebuildResult, erro
 		have[r.Seq] = true
 	}
 
+	appendRow := func(m *Manifest) error {
+		if have[m.Seq] {
+			return nil
+		}
+		err := s.idx.AppendSnapshot(ctx, model.SnapshotRow{
+			RepoID: repoID, Seq: m.Seq, ParentSeq: m.Parent, AuthorUserID: m.Author,
+			Message: m.Message, FileCount: len(m.Files), CreatedAt: m.CreatedAt,
+		})
+		switch {
+		case err == nil:
+			res.Restored++
+		case !errors.Is(err, model.ErrSeqTaken):
+			return err
+		}
+		have[m.Seq] = true
+		return nil
+	}
+
 	var prev *Manifest
 	index := func(m *Manifest) error {
-		if !have[m.Seq] {
-			err := s.idx.AppendSnapshot(ctx, model.SnapshotRow{
-				RepoID: repoID, Seq: m.Seq, ParentSeq: m.Parent, AuthorUserID: m.Author,
-				Message: m.Message, FileCount: len(m.Files), CreatedAt: m.CreatedAt,
-			})
-			switch {
-			case err == nil:
-				res.Restored++
-			case !errors.Is(err, model.ErrSeqTaken):
-				return err
-			}
+		if err := appendRow(m); err != nil {
+			return err
 		}
 		parent := prev
 		if parent == nil || parent.Seq != m.Parent {
@@ -130,8 +139,12 @@ func (s *Store) Rebuild(ctx context.Context, repoID string) (RebuildResult, erro
 		return s.idx.RecordChanges(ctx, repoID, m.Seq, diffFiles(parent.Files, m.Files))
 	}
 
-	var first *Manifest // the only manifest seen above the head, so far
-	above, misses := 0, 0
+	// Read everything before writing anything above the head, then write the
+	// highest row first. An interrupted rebuild then leaves either the old
+	// head, or the new one with gaps below it that a retry fills. A partly
+	// raised head would leave the newest version looking like a failed commit.
+	var tail []*Manifest
+	misses := 0
 	for seq := int64(1); seq <= head || misses < rebuildMisses; seq++ {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -146,18 +159,23 @@ func (s *Store) Rebuild(ctx context.Context, repoID string) (RebuildResult, erro
 		}
 		misses = 0
 		res.Read++
-		if head > 0 && seq > head {
-			above++
-			if above == 1 {
-				first = m
-				continue
-			}
-			if above == 2 {
-				if err := index(first); err != nil {
-					return res, err
-				}
-			}
+		if seq > head {
+			tail = append(tail, m)
+			continue
 		}
+		if err := index(m); err != nil {
+			return res, err
+		}
+	}
+	if head > 0 && len(tail) < 2 {
+		return res, nil
+	}
+	for i := len(tail) - 1; i >= 0; i-- {
+		if err := appendRow(tail[i]); err != nil {
+			return res, err
+		}
+	}
+	for _, m := range tail {
 		if err := index(m); err != nil {
 			return res, err
 		}

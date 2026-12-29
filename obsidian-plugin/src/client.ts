@@ -172,7 +172,9 @@ export class BackendClient {
       contentType: 'application/json',
       body: JSON.stringify({
         name,
-        remote_url: repo.remote_url,
+        // A project moved from git to PubObs storage still lists its old
+        // remote, which the server refuses to take back.
+        remote_url: repo.content_backend === 'native' ? '' : repo.remote_url,
         default_branch: repo.default_branch,
         username: '',
         password: '',

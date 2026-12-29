@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode"
 
@@ -244,8 +245,14 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 				return
 			}
 		} else {
+			// Stored credentials stay on their host: kept for another one,
+			// whoever edits the URL could have them sent to their own server.
+			stored := existing.EncryptedCreds
+			if body.RemoteURL != "" && !sameRemoteHost(body.RemoteURL, existing.RemoteURL) {
+				stored = ""
+			}
 			var err error
-			encCreds, err = mergeCreds(deps, existing.EncryptedCreds, body.Username, body.Password)
+			encCreds, err = mergeCreds(deps, stored, body.Username, body.Password)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "encrypt creds failed")
 				return
@@ -263,6 +270,20 @@ func handleAdminUpdateRepo(deps *Deps) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// sameRemoteHost reports whether two remote URLs name the same server over
+// the same protocol. URLs it cannot parse match only if identical.
+func sameRemoteHost(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil || ua.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
 // mergeCreds returns the encrypted git credentials after an edit: a blank

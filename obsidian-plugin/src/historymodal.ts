@@ -1,6 +1,8 @@
 import { App, Modal, Notice, Setting, TFile } from 'obsidian';
 import type { BackendClient } from './client';
-import { diffLines, historyErrorText, restoreVersion } from './history';
+import { diffLines, historyErrorText, restoreVersion, stripPluginBlock } from './history';
+import { storedForm } from './sync';
+import type { FolderGuard } from './folderguard';
 import type { FileVersion, PubObsSettings } from './types';
 
 // The server's history page size: a full page means there may be more.
@@ -42,6 +44,8 @@ export class HistoryModal extends Modal {
     private settings: PubObsSettings,
     private file: TFile,
     private target: { repoId: string; repoPath: string },
+    private saveSettings: () => Promise<void>,
+    private guard: FolderGuard,
   ) {
     super(app);
   }
@@ -108,6 +112,12 @@ export class HistoryModal extends Modal {
     try {
       oldText = await this.client.readVersion(this.target.repoId, v.seq, this.target.repoPath);
       local = await this.app.vault.read(this.file);
+      if (this.file.extension === 'md') {
+        // Compare like with like: sync rewrites a note that uses plugins.
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        local = stripPluginBlock(storedForm(local, (this.app as any).plugins?.manifests ?? {}));
+        oldText = stripPluginBlock(oldText);
+      }
     } catch (e) {
       if (this.selected === v.seq) this.detailEl.setText(historyErrorText(e));
       return;
@@ -155,13 +165,23 @@ export class HistoryModal extends Modal {
 
   private async restore(oldText: string): Promise<void> {
     const { repoId, repoPath } = this.target;
+    if (this.guard.isBusy(repoId)) {
+      new Notice('PubObs: this project is syncing; try again when it finishes.');
+      return;
+    }
     try {
       const done = await restoreVersion({
+        settings: this.settings,
+        repoId,
+        repoPath,
+        saveSettings: this.saveSettings,
+        newest: async () => {
+          const top = this.versions[0];
+          return top.kind === 'deleted' ? null : this.client.readVersion(repoId, top.seq, repoPath);
+        },
         read: () => this.app.vault.read(this.file),
         write: text => this.app.vault.modify(this.file, text),
         confirm: message => new Promise(resolve => new RestoreConfirm(this.app, message, resolve).open()),
-        lastSyncedHash: this.settings.syncHashes[repoId]?.[repoPath],
-        knownVer: this.settings.pullSHAs[repoId]?.[repoPath],
       }, oldText);
       if (!done) return;
       new Notice(`PubObs: restored "${this.file.name}". Sync to publish it.`);

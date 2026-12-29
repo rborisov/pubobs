@@ -2,8 +2,10 @@ package contentstore
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/pubobs/backend/internal/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,7 +95,46 @@ func TestRebuild_readErrorFails(t *testing.T) {
 	key, err := manifestKey(2)
 	require.NoError(t, err)
 
-	_, err = New(readFails{RenderStore: e.inner, substr: key}, e.idx).Rebuild(context.Background(), "r1")
+	_, err = New(readFails{RenderStore: e.fs, substr: key}, e.idx).Rebuild(context.Background(), "r1")
 
-	require.Error(t, err)
+	require.ErrorContains(t, err, "injected read failure")
+}
+
+// An interrupted rebuild must leave the retry able to adopt the whole tail.
+func TestRebuild_interruptedKeepsTheNewest(t *testing.T) {
+	cases := map[string]func(e *testEnv) *Store{
+		"read of the last manifest fails": func(e *testEnv) *Store {
+			key, err := manifestKey(4)
+			require.NoError(t, err)
+			return New(readFails{RenderStore: e.fs, substr: key}, e.idx)
+		},
+		"writing a row fails": func(e *testEnv) *Store {
+			failed := false
+			e.idx.appendErr = func(row model.SnapshotRow) error {
+				if row.Seq == 3 && !failed {
+					failed = true
+					return errors.New("injected append failure")
+				}
+				return nil
+			}
+			return e.s
+		},
+	}
+	for name, broken := range cases {
+		e := newEnv(t)
+		for _, v := range []string{"1", "2", "3", "4"} {
+			commitFile(t, e.s, "a.md", v)
+		}
+		rewind(e.idx, 1)
+
+		_, err := broken(e).Rebuild(context.Background(), "r1")
+		require.Error(t, err, name)
+		rebuild(t, e.s)
+
+		require.Equal(t, int64(4), headSeqOf(t, e.idx), name)
+		for seq := int64(1); seq <= 4; seq++ {
+			_, ok := e.idx.row("r1", seq)
+			require.True(t, ok, "%s: seq %d", name, seq)
+		}
+	}
 }

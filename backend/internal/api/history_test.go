@@ -111,3 +111,24 @@ func TestHistoryRebuild(t *testing.T) {
 	require.NoError(t, deps.Store.SetContentBackend(context.Background(), "r1", "git"))
 	require.Equal(t, http.StatusBadRequest, nativeReq(t, deps, "u2", "POST", "/api/repos/r1/history/rebuild", "").Code)
 }
+
+// The plugin escapes each segment with encodeURIComponent.
+func TestSnapshotFile_namesWithReservedCharacters(t *testing.T) {
+	deps := newNativeDeps(t)
+	names := map[string]string{
+		"a&b.md":          "a%26b.md",
+		"a (1).md":        "a%20(1).md",
+		"a+b=c@d,e.md":    "a%2Bb%3Dc%40d%2Ce.md",
+		"100%.md":         "100%25.md",
+		"x%20y.md":        "x%2520y.md",
+		"Папка/a b #?.md": "%D0%9F%D0%B0%D0%BF%D0%BA%D0%B0/a%20b%20%23%3F.md",
+	}
+	for name := range names {
+		nativeCommit(t, deps, write(name, name))
+	}
+	for name, encoded := range names {
+		rr := nativeReq(t, deps, "u1", "GET", fmt.Sprintf("/api/repos/r1/snapshots/%d/files/%s", len(names), encoded), "")
+		require.Equal(t, http.StatusOK, rr.Code, "%s: %s", name, rr.Body.String())
+		require.Equal(t, name, rr.Body.String())
+	}
+}

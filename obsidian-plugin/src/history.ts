@@ -1,7 +1,7 @@
 // File history: which files have one, the line diff, and the messages. No
 // Obsidian imports, so everything here is unit-tested directly.
 import { isDataFilePath, parseDataFileExtensions } from './datafiles';
-import { hasUnpushedEdits } from './versioning';
+import { gitBlobSha, hasUnpushedEdits } from './versioning';
 import type { PubObsSettings } from './types';
 
 export type HistoryTarget = { repoId: string; repoPath: string } | { reason: string };
@@ -79,23 +79,57 @@ export function historyErrorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+// The YAML key sync adds to a note's frontmatter for the plugins it uses, with
+// the indented or list lines under it.
+const PLUGIN_KEY = /^pubobs-plugins:.*\r?\n?(?:[ \t-].*\r?\n?)*/m;
+
+/** A stored note without the plugin list sync added, as the user wrote it. */
+export function stripPluginBlock(text: string): string {
+  const fm = text.match(/^---\r?\n([\s\S]*?\r?\n)---(?:\r?\n|$)/);
+  if (!fm || !PLUGIN_KEY.test(fm[1])) return text;
+  const rest = fm[1].replace(PLUGIN_KEY, '');
+  const body = text.slice(fm[0].length);
+  return rest.trim() ? `---\n${rest}---\n${body}` : body;
+}
+
 export interface RestoreDeps {
+  settings: PubObsSettings;
+  repoId: string;
+  repoPath: string;
+  saveSettings(): Promise<void>;
   read(): Promise<string>;
   write(text: string): Promise<void>;
   confirm(message: string): Promise<boolean>;
-  lastSyncedHash?: string;
-  knownVer?: string;
+  /** The newest server version the user was shown; null if it is a deletion. */
+  newest(): Promise<string | null>;
 }
 
 /**
- * Puts oldText into the local file; the next sync publishes it as a new
- * version. Asks first when that would lose edits that were never synced.
+ * Puts oldText into the local file and records that the next sync must publish
+ * it over the newest version the user saw. Asks first when that would lose
+ * edits that were never synced.
  */
 export async function restoreVersion(deps: RestoreDeps, oldText: string): Promise<boolean> {
-  if (await hasUnpushedEdits(await deps.read(), deps.lastSyncedHash, deps.knownVer)
+  const { settings, repoId, repoPath } = deps;
+  if (await hasUnpushedEdits(await deps.read(), settings.syncHashes[repoId]?.[repoPath], settings.pullSHAs[repoId]?.[repoPath])
     && !await deps.confirm('This file has changes that are not synced. Restoring will lose them.')) {
     return false;
   }
+  const newest = await deps.newest();
+  const base = newest === null ? null : await gitBlobSha(newest);
   await deps.write(oldText);
+
+  const vers = settings.pullSHAs[repoId] ?? (settings.pullSHAs[repoId] = {});
+  const hashes = settings.syncHashes[repoId] ?? (settings.syncHashes[repoId] = {});
+  if (base === null) {
+    delete vers[repoPath];
+    delete hashes[repoPath];
+  } else {
+    // Without this, a text that matches the last push counts as unchanged and
+    // the pull puts the newer version straight back. '' matches no content.
+    vers[repoPath] = base;
+    hashes[repoPath] = '';
+  }
+  await deps.saveSettings();
   return true;
 }

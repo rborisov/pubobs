@@ -165,7 +165,9 @@ export default class PubObsPlugin extends Plugin {
       new Notice(`PubObs: ${target.reason}`);
       return;
     }
-    new HistoryModal(this.app, this.client, this.settings, file, target).open();
+    new HistoryModal(
+      this.app, this.client, this.settings, file, target, () => this.saveSettings(), this.folderGuard,
+    ).open();
   }
 
   async loadSettings(): Promise<void> {

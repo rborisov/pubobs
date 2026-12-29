@@ -7,6 +7,7 @@ import {
 type Result = { ok: true } | { ok: false; reason: string };
 
 const SCAN_MAX_AGE_MS = 5000;
+const BUSY = 'A sync of this project is running; try again when it finishes.';
 const norm = (p: string) => (p ?? '').trim().replace(/^\/+|\/+$/g, '');
 const markerPath = (dir: string) => (dir ? `${dir}/${MARKER_NAME}` : MARKER_NAME);
 
@@ -27,6 +28,21 @@ export class FolderGuard {
     private notify: (msg: string) => void,
     private now: () => number = Date.now,
   ) {}
+
+  private held = new Map<string, number>();
+
+  /** Blocks changing a repo's folder until the returned function is called. */
+  hold(repoId: string): () => void {
+    this.held.set(repoId, (this.held.get(repoId) ?? 0) + 1);
+    return () => {
+      const left = (this.held.get(repoId) ?? 1) - 1;
+      if (left) this.held.set(repoId, left); else this.held.delete(repoId);
+    };
+  }
+
+  isBusy(repoId: string): boolean {
+    return this.held.has(repoId);
+  }
 
   /** Serialise everything that writes markers or saves settings. */
   private lock<T>(fn: () => Promise<T>): Promise<T> {
@@ -78,7 +94,9 @@ export class FolderGuard {
   }
 
   claim(repoId: string, folder: string): Promise<Result> {
-    return this.lock(() => this.claimUnlocked(repoId, folder));
+    return this.lock(async (): Promise<Result> => this.isBusy(repoId)
+      ? { ok: false, reason: BUSY }
+      : this.claimUnlocked(repoId, folder));
   }
 
   private async claimUnlocked(repoId: string, folder: string): Promise<Result> {
@@ -184,7 +202,10 @@ export class FolderGuard {
   }
 
   release(repoId: string): Promise<void> {
-    return this.lock(() => this.releaseUnlocked(repoId));
+    return this.lock(async () => {
+      if (this.isBusy(repoId)) throw new Error(BUSY);
+      await this.releaseUnlocked(repoId);
+    });
   }
 
   private async releaseUnlocked(repoId: string): Promise<void> {
@@ -269,12 +290,15 @@ export class FolderGuard {
     const mapping = this.settings.repoMappings[repoId];
     const F = mapping?.folderId;
     if (!mapping || !F) throw new Error('Repository has no folder identity.');
+    if (this.isBusy(repoId)) throw new Error(BUSY);
     const keep = norm(keepPath);
     const dups = (await this.fresh()).filter(f => f.marker.folder_id === F);
     if (!dups.some(f => f.path === keep)) throw new Error('Chosen folder does not hold this marker.');
     for (const f of dups) {
       if (f.path !== keep) await this.removeMarkerIfOurs(f.path, F);
     }
+    // Another copy may lack files, which must not read as deleted here.
+    if (keep !== norm(mapping.vaultFolder)) this.clearSyncState(repoId);
     mapping.vaultFolder = keep;
     this.invalidate();
     await this.persistMapping(repoId, keep);

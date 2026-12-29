@@ -34,10 +34,10 @@ func TestHistoryBehind_syncAndCommentAnswer503(t *testing.T) {
 
 	rr := nativeReq(t, deps, "u2", "POST", "/api/repos/r1/sync",
 		`{"versioned":true,"files":[{"path":"b.md","md_content":"x","encrypted_html":"","frontmatter":{},"base_ver":""}],"assets":[],"data_files":[],"deleted_paths":[]}`)
-	require.Equal(t, 503, rr.Code, rr.Body.String())
+	require.Equal(t, 409, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), behindText)
 
 	rr = nativeReq(t, deps, "u2", "POST", "/api/repos/r1/notes/n.md/comments", cbody("hi", ver))
-	require.Equal(t, 503, rr.Code, rr.Body.String())
+	require.Equal(t, 409, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), behindText)
 }

@@ -44,6 +44,17 @@ export function injectPluginFrontmatter(
   return `---\n${fmStr}---\n${content}`;
 }
 
+/** The text sync uploads for a note: its plugins listed in the frontmatter. */
+export function storedForm(content: string, manifests: Record<string, { version?: string } | undefined>): string {
+  return injectPluginFrontmatter(content, pluginList(detectPlugins(content), manifests));
+}
+
+function pluginList(
+  ids: string[], manifests: Record<string, { version?: string } | undefined>,
+): Array<{ id: string; version: string }> {
+  return ids.map(id => ({ id, version: manifests[id]?.version ?? '0.0.0' }));
+}
+
 export function parseFrontmatterPlugins(content: string): Array<{ id: string; version: string }> {
   const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
   if (!fmMatch) return [];
@@ -136,6 +147,17 @@ export class SyncManager {
   ) {}
 
   async syncRepo(repoId: string, opts?: { force?: boolean }): Promise<void> {
+    // A sync writes its state back by path when it ends, so the folder must
+    // not change under it.
+    const done = this.guard?.hold(repoId);
+    try {
+      await this.syncHeld(repoId, opts);
+    } finally {
+      done?.();
+    }
+  }
+
+  private async syncHeld(repoId: string, opts?: { force?: boolean }): Promise<void> {
     const force = opts?.force ?? false;
     const mapping = this.settings.repoMappings[repoId];
     if (!mapping) throw new Error(`No folder mapping for repo ${repoId}`);
@@ -923,10 +945,7 @@ export class SyncManager {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const manifests = (this.app as any).plugins?.manifests ?? {};
-    const pluginsMeta = detectedPluginIds.map(id => ({
-      id,
-      version: (manifests[id]?.version as string | undefined) ?? '0.0.0',
-    }));
+    const pluginsMeta = pluginList(detectedPluginIds, manifests);
 
     if (pluginsMeta.length > 0) {
       frontmatter['pubobs-plugins'] = pluginsMeta;

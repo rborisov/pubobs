@@ -23,6 +23,7 @@ import (
 type fakeIndex struct {
 	mu           sync.Mutex
 	rows         map[string]map[int64]model.SnapshotRow
+	appendErr    func(model.SnapshotRow) error
 	beforeAppend func(row model.SnapshotRow)
 	afterHead    func()
 
@@ -52,6 +53,11 @@ func (f *fakeIndex) SnapshotHead(_ context.Context, repoID string) (int64, error
 func (f *fakeIndex) AppendSnapshot(_ context.Context, row model.SnapshotRow) error {
 	if hook := f.beforeAppend; hook != nil {
 		hook(row)
+	}
+	if fail := f.appendErr; fail != nil {
+		if err := fail(row); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

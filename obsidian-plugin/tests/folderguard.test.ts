@@ -383,6 +383,25 @@ describe('resolveDuplicate', () => {
   });
 });
 
+describe('resolveDuplicate and sync state', () => {
+  const dup = () => setup(
+    { 'A/.pubobs': mkText(mk('r1', 'F1')), 'B/.pubobs': mkText(mk('r1', 'F1')) },
+    { r1: rm('Wiki', 'A', 'F1') },
+  );
+  it('forgets what was synced when another copy is kept', async () => {
+    const s = dup();
+    s.settings.syncHashes = { r1: { 'a.md': 'h' } };
+    await s.guard.resolveDuplicate('r1', 'B');
+    expect(s.settings.syncHashes.r1).toBeUndefined();
+  });
+  it('keeps it when the same folder is kept', async () => {
+    const s = dup();
+    s.settings.syncHashes = { r1: { 'a.md': 'h' } };
+    await s.guard.resolveDuplicate('r1', 'A');
+    expect(s.settings.syncHashes.r1).toEqual({ 'a.md': 'h' });
+  });
+});
+
 describe('final review fixes', () => {
   it('claim refuses a missing path with no side effects', async () => {
     const s = setup({}, { r1: rm('Wiki', '') });
