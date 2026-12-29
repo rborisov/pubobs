@@ -1,4 +1,7 @@
-import { Plugin, Notice, TAbstractFile, TFolder } from 'obsidian';
+import { Plugin, Notice, TAbstractFile, TFile, TFolder } from 'obsidian';
+import { HistoryModal } from './historymodal';
+import { resolveHistoryTarget } from './history';
+import { isDataFilePath, parseDataFileExtensions } from './datafiles';
 import { BackendClient } from './client';
 import { AuthFlow } from './auth';
 import { SyncManager } from './sync';
@@ -108,6 +111,25 @@ export default class PubObsPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: 'show-file-history',
+      name: 'Show file history',
+      checkCallback: (checking: boolean) => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file || !this.canHaveHistory(file)) return false;
+        if (!checking) this.showHistory(file);
+        return true;
+      },
+    });
+
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+      if (!(file instanceof TFile) || !this.canHaveHistory(file)) return;
+      menu.addItem(item => item
+        .setTitle('Show file history')
+        .setIcon('history')
+        .onClick(() => this.showHistory(file)));
+    }));
+
     this.settingTab = new PubObsSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
   }
@@ -130,6 +152,20 @@ export default class PubObsPlugin extends Plugin {
         new Notice(`PubObs sync failed (${id}): ` + (e instanceof Error ? e.message : String(e)));
       }
     }
+  }
+
+  private canHaveHistory(file: TFile): boolean {
+    return file.extension === 'md'
+      || isDataFilePath(file.path, parseDataFileExtensions(this.settings.dataFileExtensions ?? ''));
+  }
+
+  private showHistory(file: TFile): void {
+    const target = resolveHistoryTarget(file.path, this.settings);
+    if ('reason' in target) {
+      new Notice(`PubObs: ${target.reason}`);
+      return;
+    }
+    new HistoryModal(this.app, this.client, this.settings, file, target).open();
   }
 
   async loadSettings(): Promise<void> {

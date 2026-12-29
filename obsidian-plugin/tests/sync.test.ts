@@ -97,6 +97,7 @@ import { renderNoteToHTML } from '../src/renderer';
 import { BackendClient } from '../src/client';
 import { gitBlobSha } from '../src/versioning';
 import { FolderGuard } from '../src/folderguard';
+import { restoreVersion } from '../src/history';
 
 // FNV-1a 32-bit, mirroring sync.ts's private fnv1a() exactly — needed here
 // because the pull's overwrite protection compares fnv1a(localContent)
@@ -1395,6 +1396,27 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
     };
     return new FolderGuard(fs, settings as any, async () => {}, async () => {}, () => {});
   }
+
+  test('a restored old version is pushed, not pulled over', async () => {
+    const { app, contents } = makeVault({ 'Published/notes/a.md': '# v2' });
+    const sha = await gitBlobSha('# v2');
+    const client = makeClient([{ path: 'notes/a.md', content: '# v2', sha }]);
+    const settings = makeSettings({ 'notes/a.md': sha }, { 'notes/a.md': fnv1aForTest('# v2') });
+    await restoreVersion({
+      read: async () => contents.get('Published/notes/a.md')!,
+      write: async text => { contents.set('Published/notes/a.md', text); },
+      confirm: async () => false,
+      lastSyncedHash: settings.syncHashes['repo-1']['notes/a.md'],
+      knownVer: settings.pullSHAs['repo-1']['notes/a.md'],
+    }, '# v1');
+    const manager = new SyncManager(app as any, client as any, settings as any, jest.fn().mockResolvedValue(undefined));
+
+    await manager.syncRepo('repo-1');
+
+    expect(contents.get('Published/notes/a.md')).toBe('# v1');
+    expect(payloadOf(client).files[0]).toMatchObject({ path: 'notes/a.md', base_ver: sha });
+    expect(payloadOf(client).files[0].md_content).toContain('# v1');
+  });
 
   test('unlink then link an empty folder deletes nothing on the server', async () => {
     const { app } = makeVault({});

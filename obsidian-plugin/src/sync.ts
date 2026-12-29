@@ -3,7 +3,7 @@ import { App, TFile, Notice, Modal, parseYaml, stringifyYaml } from 'obsidian';
 import type { BackendClient, SyncFile, SyncAsset, SyncDataFile } from './client';
 import {
   gitBlobSha, buildSyncPayload, syncFailureNotice, syncVersionLabel,
-  conflictCopyPath, bothChangedNoticeText, restoredNoticeText,
+  conflictCopyPath, bothChangedNoticeText, restoredNoticeText, hasUnpushedEdits, fnv1a,
 } from './versioning';
 import type { PubObsSettings } from './types';
 import { renderNoteToHTML, extractStyles } from './renderer';
@@ -978,29 +978,6 @@ export class SyncManager {
 }
 
 /**
- * Whether a local file has edits that have not been pushed. It has none when
- * its hash matches the last push (syncHashes), or when its bytes are exactly
- * the ver this vault last pulled or pushed (e.g. pulled, but the push that
- * would have recorded its hash was refused). A file never pushed (no
- * syncHashes entry) is edited iff it differs from the ver it was pulled at.
- * With neither, this vault has never synced the file (two devices created the
- * same note, or plugin data was cleared): it counts as edited, so the server
- * version never silently overwrites it — the caller adopts identical content
- * and saves differing server content as a conflict copy.
- */
-export async function hasUnpushedEdits(
-  localContent: string, lastSyncedHash: string | undefined, knownVer: string | undefined,
-): Promise<boolean> {
-  if (lastSyncedHash === undefined) {
-    // Never pushed: compare with the ver it was pulled at, if any.
-    return knownVer === undefined || await gitBlobSha(localContent) !== knownVer;
-  }
-  if (fnv1a(localContent) === lastSyncedHash) return false;
-  if (knownVer !== undefined && await gitBlobSha(localContent) === knownVer) return false;
-  return true;
-}
-
-/**
  * When the server's copy of a path is exactly what this vault last pushed,
  * its ver is the correct base_ver for the next push of that path. Plugins
  * before 0.4.0 never recorded the ver of their own pushes, so a file edited
@@ -1015,16 +992,6 @@ function adoptIfServerHoldsLastPush(
   if (lastSyncedHash === undefined || fnv1a(remote.content) !== lastSyncedHash) return false;
   vers[remote.path] = remote.sha;
   return true;
-}
-
-// FNV-1a 32-bit hash — fast, good enough for change detection
-export function fnv1a(s: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h.toString(36);
 }
 
 function bufferToBase64(buf: ArrayBuffer): string {

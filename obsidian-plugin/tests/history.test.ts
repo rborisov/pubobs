@@ -1,6 +1,7 @@
 jest.mock('obsidian', () => ({ requestUrl: jest.fn(), Notice: class {}, Modal: class {}, TFile: class {} }));
 
-import { resolveHistoryTarget, diffLines, historyErrorText } from '../src/history';
+import { resolveHistoryTarget, diffLines, historyErrorText, restoreVersion } from '../src/history';
+import { fnv1a } from '../src/versioning';
 import { DEFAULT_SETTINGS } from '../src/types';
 import type { PubObsSettings } from '../src/types';
 
@@ -56,5 +57,33 @@ describe('historyErrorText', () => {
   it('passes on what the server said', () => {
     expect(historyErrorText(Object.assign(new Error('repo not found'), { status: 404, body: { error: 'repo not found' } })))
       .toBe('repo not found');
+  });
+});
+
+describe('restoreVersion', () => {
+  const deps = (local: string, synced: string, answer = false) => ({
+    read: jest.fn(async () => local),
+    write: jest.fn(async () => {}),
+    confirm: jest.fn(async () => answer),
+    lastSyncedHash: fnv1a(synced),
+    knownVer: undefined,
+  });
+
+  it('writes without asking when nothing is unsynced', async () => {
+    const d = deps('now', 'now');
+    expect(await restoreVersion(d, 'old')).toBe(true);
+    expect(d.confirm).not.toHaveBeenCalled();
+    expect(d.write).toHaveBeenCalledWith('old');
+  });
+  it('asks before losing unsynced edits, and keeps them if declined', async () => {
+    const d = deps('edited', 'synced');
+    expect(await restoreVersion(d, 'old')).toBe(false);
+    expect(d.confirm).toHaveBeenCalledWith('This file has changes that are not synced. Restoring will lose them.');
+    expect(d.write).not.toHaveBeenCalled();
+  });
+  it('writes when the loss is accepted', async () => {
+    const d = deps('edited', 'synced', true);
+    expect(await restoreVersion(d, 'old')).toBe(true);
+    expect(d.write).toHaveBeenCalledWith('old');
   });
 });

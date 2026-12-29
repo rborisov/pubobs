@@ -1,6 +1,7 @@
 // File history: which files have one, the line diff, and the messages. No
 // Obsidian imports, so everything here is unit-tested directly.
 import { isDataFilePath, parseDataFileExtensions } from './datafiles';
+import { hasUnpushedEdits } from './versioning';
 import type { PubObsSettings } from './types';
 
 export type HistoryTarget = { repoId: string; repoPath: string } | { reason: string };
@@ -76,4 +77,25 @@ export function historyErrorText(e: unknown): string {
   const err = e as { status?: number; body?: unknown };
   if (err?.status === 404 && err.body === undefined) return 'The PubObs server needs updating to show history.';
   return e instanceof Error ? e.message : String(e);
+}
+
+export interface RestoreDeps {
+  read(): Promise<string>;
+  write(text: string): Promise<void>;
+  confirm(message: string): Promise<boolean>;
+  lastSyncedHash?: string;
+  knownVer?: string;
+}
+
+/**
+ * Puts oldText into the local file; the next sync publishes it as a new
+ * version. Asks first when that would lose edits that were never synced.
+ */
+export async function restoreVersion(deps: RestoreDeps, oldText: string): Promise<boolean> {
+  if (await hasUnpushedEdits(await deps.read(), deps.lastSyncedHash, deps.knownVer)
+    && !await deps.confirm('This file has changes that are not synced. Restoring will lose them.')) {
+    return false;
+  }
+  await deps.write(oldText);
+  return true;
 }

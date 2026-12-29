@@ -143,3 +143,36 @@ export function syncVersionLabel(result: Pick<SyncResult, 'commit_sha' | 'seq'>)
   if (typeof result.seq === 'number') return `version ${result.seq}`;
   return result.commit_sha.slice(0, 7);
 }
+
+// FNV-1a 32-bit hash — fast, good enough for change detection
+export function fnv1a(s: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(36);
+}
+
+/**
+ * Whether a local file has edits that have not been pushed. It has none when
+ * its hash matches the last push (syncHashes), or when its bytes are exactly
+ * the ver this vault last pulled or pushed (e.g. pulled, but the push that
+ * would have recorded its hash was refused). A file never pushed (no
+ * syncHashes entry) is edited iff it differs from the ver it was pulled at.
+ * With neither, this vault has never synced the file (two devices created the
+ * same note, or plugin data was cleared): it counts as edited, so the server
+ * version never silently overwrites it — the caller adopts identical content
+ * and saves differing server content as a conflict copy.
+ */
+export async function hasUnpushedEdits(
+  localContent: string, lastSyncedHash: string | undefined, knownVer: string | undefined,
+): Promise<boolean> {
+  if (lastSyncedHash === undefined) {
+    // Never pushed: compare with the ver it was pulled at, if any.
+    return knownVer === undefined || await gitBlobSha(localContent) !== knownVer;
+  }
+  if (fnv1a(localContent) === lastSyncedHash) return false;
+  if (knownVer !== undefined && await gitBlobSha(localContent) === knownVer) return false;
+  return true;
+}
