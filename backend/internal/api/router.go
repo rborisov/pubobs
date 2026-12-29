@@ -97,6 +97,7 @@ func BuildRouter(deps *Deps) http.Handler {
 		r.Get("/api/repos/{id}/files", handleListFiles(deps))
 		r.Get("/api/repos/{id}/data-files", handleListDataFiles(deps))
 		r.Get("/api/repos/{id}/history", handleFileHistory(deps))
+		r.Post("/api/repos/{id}/history/rebuild", handleRebuildHistory(deps))
 		r.Get("/api/repos/{id}/snapshots", handleListSnapshots(deps))
 		r.Get("/api/repos/{id}/snapshots/{seq}/files/*", handleReadSnapshotFile(deps))
 		r.Post("/api/repos/{id}/restore", handleRestore(deps))

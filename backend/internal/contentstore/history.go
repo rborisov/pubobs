@@ -66,3 +66,101 @@ func (s *Store) IndexPending(ctx context.Context, repoID string) error {
 	}
 	return nil
 }
+
+// RebuildResult counts what a Rebuild did.
+type RebuildResult struct {
+	Read     int `json:"read"`     // manifests found in storage
+	Restored int `json:"restored"` // index rows recreated
+}
+
+// rebuildMisses is how many absent manifests in a row, above the head, end
+// the walk.
+const rebuildMisses = 5
+
+// Rebuild recreates the index from the stored manifests: missing snapshot
+// rows and the changed paths of every indexed snapshot. Gaps at or below the
+// head are always filled. Above it, two or more manifests are lost history
+// and are adopted; a single one may be a failed commit and is left alone.
+// With no rows at all, everything is taken.
+func (s *Store) Rebuild(ctx context.Context, repoID string) (RebuildResult, error) {
+	var res RebuildResult
+	l := s.repoLock(repoID)
+	l.Lock()
+	defer l.Unlock()
+
+	head, err := s.idx.SnapshotHead(ctx, repoID)
+	if err != nil {
+		return res, err
+	}
+	rows, err := s.idx.ListSnapshots(ctx, repoID, 0, 0)
+	if err != nil {
+		return res, err
+	}
+	have := make(map[int64]bool, len(rows))
+	for _, r := range rows {
+		have[r.Seq] = true
+	}
+
+	var prev *Manifest
+	index := func(m *Manifest) error {
+		if !have[m.Seq] {
+			err := s.idx.AppendSnapshot(ctx, model.SnapshotRow{
+				RepoID: repoID, Seq: m.Seq, ParentSeq: m.Parent, AuthorUserID: m.Author,
+				Message: m.Message, FileCount: len(m.Files), CreatedAt: m.CreatedAt,
+			})
+			switch {
+			case err == nil:
+				res.Restored++
+			case !errors.Is(err, model.ErrSeqTaken):
+				return err
+			}
+		}
+		parent := prev
+		if parent == nil || parent.Seq != m.Parent {
+			p, err := s.manifestAt(repoID, m.Parent)
+			if errors.Is(err, ErrNotFound) {
+				return nil // unknown parent: stays unindexed
+			}
+			if err != nil {
+				return err
+			}
+			parent = p
+		}
+		prev = m
+		return s.idx.RecordChanges(ctx, repoID, m.Seq, diffFiles(parent.Files, m.Files))
+	}
+
+	var first *Manifest // the only manifest seen above the head, so far
+	above, misses := 0, 0
+	for seq := int64(1); seq <= head || misses < rebuildMisses; seq++ {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		m, err := s.io.getManifest(repoID, seq)
+		if errors.Is(err, ErrNotFound) {
+			misses++
+			continue
+		}
+		if err != nil {
+			return res, err
+		}
+		misses = 0
+		res.Read++
+		if head > 0 && seq > head {
+			above++
+			if above == 1 {
+				first = m
+				continue
+			}
+			if above == 2 {
+				if err := index(first); err != nil {
+					return res, err
+				}
+			}
+		}
+		if err := index(m); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}

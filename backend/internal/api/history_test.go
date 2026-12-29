@@ -95,3 +95,19 @@ func TestHistory_refusals(t *testing.T) {
 	require.NoError(t, deps.Store.SetContentBackend(context.Background(), "r1", "git"))
 	require.Equal(t, http.StatusBadRequest, code("u1", "/api/repos/r1/history?path=a.md"))
 }
+
+func TestHistoryRebuild(t *testing.T) {
+	deps := newNativeDeps(t)
+	nativeCommit(t, deps, write("a.md", "1"))
+	nativeCommit(t, deps, write("a.md", "2"))
+	require.NoError(t, deps.Store.DeleteRepoSnapshots(context.Background(), "r1"))
+
+	require.Equal(t, http.StatusForbidden, nativeReq(t, deps, "u1", "POST", "/api/repos/r1/history/rebuild", "").Code)
+	rr := nativeReq(t, deps, "u2", "POST", "/api/repos/r1/history/rebuild", "")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.JSONEq(t, `{"read":2,"restored":2}`, rr.Body.String())
+	require.Equal(t, []string{"2 modified", "1 added"}, history(t, deps, "a.md", ""))
+
+	require.NoError(t, deps.Store.SetContentBackend(context.Background(), "r1", "git"))
+	require.Equal(t, http.StatusBadRequest, nativeReq(t, deps, "u2", "POST", "/api/repos/r1/history/rebuild", "").Code)
+}

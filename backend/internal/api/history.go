@@ -84,3 +84,21 @@ func handleFileHistory(deps *Deps) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, out)
 	}
 }
+
+// handleRebuildHistory recreates a repo's history index from its storage.
+// Editor role.
+func handleRebuildHistory(deps *Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		repoID, cs, ok := nativeRepo(deps, w, r, "editor")
+		if !ok {
+			return
+		}
+		res, err := cs.Rebuild(r.Context(), repoID)
+		if err != nil {
+			log.Printf("[pubobs] rebuild history of %s: %v", repoID, err)
+			writeError(w, http.StatusBadGateway, "rebuild failed: content store error")
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
+}
