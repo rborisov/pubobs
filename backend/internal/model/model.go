@@ -71,6 +71,21 @@ type SnapshotRow struct {
 	CreatedAt    time.Time
 }
 
+// SnapshotChange is one path a snapshot changed relative to its parent.
+type SnapshotChange struct {
+	Path string
+	Kind string // "added" | "modified" | "deleted"
+}
+
+// FileVersion is a snapshot in which one file changed.
+type FileVersion struct {
+	Seq          int64
+	Kind         string
+	AuthorUserID string
+	Message      string
+	CreatedAt    time.Time
+}
+
 type RepoAccess struct {
 	ID            string
 	RepoID        string

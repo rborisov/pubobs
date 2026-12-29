@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +48,12 @@ type SnapshotIndex interface {
 	AppendSnapshot(ctx context.Context, row model.SnapshotRow) error
 	// ListSnapshots returns rows newest first; beforeSeq > 0 pages.
 	ListSnapshots(ctx context.Context, repoID string, limit int, beforeSeq int64) ([]model.SnapshotRow, error)
+	// RecordChanges replaces seq's changed paths and marks it indexed.
+	RecordChanges(ctx context.Context, repoID string, seq int64, changes []model.SnapshotChange) error
+	// UnindexedSeqs lists, oldest first, the rows RecordChanges never saw.
+	UnindexedSeqs(ctx context.Context, repoID string) ([]int64, error)
+	// FileVersions returns the snapshots that changed path, newest first.
+	FileVersions(ctx context.Context, repoID, path string, limit int, beforeSeq int64) ([]model.FileVersion, error)
 }
 
 // Change is one requested file write or delete. BaseVer is the ver the
@@ -312,6 +319,11 @@ func (s *Store) commit(ctx context.Context, repoID string, req commitReq) (int64
 		}
 		if err != nil {
 			return 0, fmt.Errorf("contentstore: append snapshot: %w", err)
+		}
+		// The snapshot is committed: a history index failure must not fail
+		// it. The row stays unindexed and the next history request retries.
+		if err := s.idx.RecordChanges(ctx, repoID, seq, diffFiles(head.Files, files)); err != nil {
+			log.Printf("[pubobs] index snapshot %d of %s: %v", seq, repoID, err)
 		}
 		return seq, nil
 	}

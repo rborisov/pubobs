@@ -118,8 +118,90 @@ func (s *Store) ListReposByBackend(ctx context.Context, backend string) ([]*mode
 	return out, rows.Err()
 }
 
+// RecordChanges replaces the changed paths of snapshot seq and marks it
+// indexed.
+func (s *Store) RecordChanges(ctx context.Context, repoID string, seq int64, changes []model.SnapshotChange) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("record changes: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM snapshot_changes WHERE repo_id=? AND seq=?`, repoID, seq); err != nil {
+		return fmt.Errorf("record changes: %w", err)
+	}
+	for _, c := range changes {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO snapshot_changes (repo_id, seq, path, kind) VALUES (?,?,?,?)`,
+			repoID, seq, c.Path, c.Kind); err != nil {
+			return fmt.Errorf("record changes: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE repo_snapshots SET indexed=1 WHERE repo_id=? AND seq=?`, repoID, seq); err != nil {
+		return fmt.Errorf("record changes: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("record changes: %w", err)
+	}
+	return nil
+}
+
+// UnindexedSeqs lists, oldest first, the snapshots not yet in the history
+// index.
+func (s *Store) UnindexedSeqs(ctx context.Context, repoID string) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT seq FROM repo_snapshots WHERE repo_id=? AND indexed=0 ORDER BY seq`, repoID)
+	if err != nil {
+		return nil, fmt.Errorf("unindexed snapshots: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, fmt.Errorf("unindexed snapshots: %w", err)
+		}
+		out = append(out, seq)
+	}
+	return out, rows.Err()
+}
+
+// FileVersions returns the snapshots that changed path, newest first.
+// beforeSeq > 0 pages; limit <= 0 returns all.
+func (s *Store) FileVersions(ctx context.Context, repoID, path string, limit int, beforeSeq int64) ([]model.FileVersion, error) {
+	q := `SELECT c.seq, c.kind, s.author_user_id, s.message, s.created_at
+		FROM snapshot_changes c JOIN repo_snapshots s ON s.repo_id=c.repo_id AND s.seq=c.seq
+		WHERE c.repo_id=? AND c.path=?`
+	args := []any{repoID, path}
+	if beforeSeq > 0 {
+		q += ` AND c.seq < ?`
+		args = append(args, beforeSeq)
+	}
+	q += ` ORDER BY c.seq DESC`
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("file versions: %w", err)
+	}
+	defer rows.Close()
+	var out []model.FileVersion
+	for rows.Next() {
+		var v model.FileVersion
+		if err := rows.Scan(&v.Seq, &v.Kind, &v.AuthorUserID, &v.Message, &v.CreatedAt); err != nil {
+			return nil, fmt.Errorf("file versions: %w", err)
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 // DeleteRepoSnapshots removes every snapshot index row of a repo.
 func (s *Store) DeleteRepoSnapshots(ctx context.Context, repoID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM snapshot_changes WHERE repo_id=?`, repoID); err != nil {
+		return fmt.Errorf("delete repo snapshots: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM repo_snapshots WHERE repo_id=?`, repoID); err != nil {
 		return fmt.Errorf("delete repo snapshots: %w", err)
 	}

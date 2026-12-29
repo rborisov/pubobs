@@ -147,3 +147,45 @@ func TestCreateRepoWithBackend(t *testing.T) {
 	_, err = s.CreateRepoWithBackend(ctx, "r3", "R3", "", "", "main", "")
 	require.Error(t, err, "a backend is required")
 }
+
+func TestSnapshotChanges_recordQueryDelete(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for seq := int64(1); seq <= 3; seq++ {
+		require.NoError(t, s.AppendSnapshot(ctx, model.SnapshotRow{RepoID: "r1", Seq: seq, ParentSeq: seq - 1,
+			AuthorUserID: "u", Message: "m", CreatedAt: at}))
+	}
+	pending, err := s.UnindexedSeqs(ctx, "r1")
+	require.NoError(t, err)
+	require.Equal(t, []int64{1, 2, 3}, pending)
+
+	change := func(path, kind string) []model.SnapshotChange {
+		return []model.SnapshotChange{{Path: path, Kind: kind}}
+	}
+	require.NoError(t, s.RecordChanges(ctx, "r1", 1, change("a.md", "added")))
+	require.NoError(t, s.RecordChanges(ctx, "r1", 2, change("b.md", "added")))
+	require.NoError(t, s.RecordChanges(ctx, "r1", 3, change("a.md", "modified")))
+	require.NoError(t, s.RecordChanges(ctx, "r1", 3, change("a.md", "modified"))) // repeat replaces
+
+	pending, err = s.UnindexedSeqs(ctx, "r1")
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	got, err := s.FileVersions(ctx, "r1", "a.md", 10, 0)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, int64(3), got[0].Seq)
+	require.Equal(t, "modified", got[0].Kind)
+	require.Equal(t, "u", got[0].AuthorUserID)
+	require.Equal(t, "m", got[0].Message)
+	require.True(t, got[0].CreatedAt.Equal(at))
+	got, err = s.FileVersions(ctx, "r1", "a.md", 10, 3)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, int64(1), got[0].Seq)
+
+	require.NoError(t, s.DeleteRepoSnapshots(ctx, "r1"))
+	got, err = s.FileVersions(ctx, "r1", "a.md", 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}

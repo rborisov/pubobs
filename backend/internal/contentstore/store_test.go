@@ -25,6 +25,9 @@ type fakeIndex struct {
 	rows         map[string]map[int64]model.SnapshotRow
 	beforeAppend func(row model.SnapshotRow)
 	afterHead    func()
+
+	changes   map[string]map[int64][]model.SnapshotChange // present = indexed
+	recordErr error
 }
 
 func newFakeIndex() *fakeIndex {
@@ -84,6 +87,63 @@ func (f *fakeIndex) row(repoID string, seq int64) (model.SnapshotRow, bool) {
 	defer f.mu.Unlock()
 	r, ok := f.rows[repoID][seq]
 	return r, ok
+}
+
+func (f *fakeIndex) RecordChanges(_ context.Context, repoID string, seq int64, changes []model.SnapshotChange) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	if f.changes == nil {
+		f.changes = map[string]map[int64][]model.SnapshotChange{}
+	}
+	if f.changes[repoID] == nil {
+		f.changes[repoID] = map[int64][]model.SnapshotChange{}
+	}
+	f.changes[repoID][seq] = changes
+	return nil
+}
+
+func (f *fakeIndex) UnindexedSeqs(_ context.Context, repoID string) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []int64
+	for seq := range f.rows[repoID] {
+		if _, ok := f.changes[repoID][seq]; !ok {
+			out = append(out, seq)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, nil
+}
+
+func (f *fakeIndex) FileVersions(_ context.Context, repoID, path string, limit int, beforeSeq int64) ([]model.FileVersion, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []model.FileVersion
+	for seq, changes := range f.changes[repoID] {
+		if beforeSeq > 0 && seq >= beforeSeq {
+			continue
+		}
+		for _, c := range changes {
+			if c.Path == path {
+				r := f.rows[repoID][seq]
+				out = append(out, model.FileVersion{Seq: seq, Kind: c.Kind, AuthorUserID: r.AuthorUserID, Message: r.Message, CreatedAt: r.CreatedAt})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq > out[j].Seq })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeIndex) forgetChanges() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.changes = nil
 }
 
 // failingStore wraps a RenderStore, counting writes and optionally failing
