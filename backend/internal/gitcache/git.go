@@ -538,7 +538,7 @@ func (g *GitRunner) InitializeIfEmpty(dir, remoteURL, credJSON, branch string) e
 	if _, err := g.run(dir, "rev-parse", "HEAD"); err == nil {
 		return nil
 	}
-	if _, err := g.run(dir, "commit", "--allow-empty", "-m", "pubobs: initialize"); err != nil {
+	if _, err := g.run(dir, "commit", "--allow-empty", "-m", "pentaflake: initialize"); err != nil {
 		return fmt.Errorf("initial commit: %w", err)
 	}
 	authedURL := credentialedURL(remoteURL, credJSON)

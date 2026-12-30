@@ -559,7 +559,7 @@ func (c *Cache) AppendComment(ctx context.Context, repo *model.Repo, cloneCredJS
 	}
 
 	_, err = c.git.AddCommitPush(dir, repo.RemoteURL, pushCredJSON, repo.DefaultBranch,
-		fmt.Sprintf("pubobs: comment on %s", notePath), authorName, authorEmail, "pubobs", "pubobs@localhost")
+		fmt.Sprintf("pentaflake: comment on %s", notePath), authorName, authorEmail, "pubobs", "pubobs@localhost")
 	c.recordGitOpResult(repo.ID, err)
 	return err
 }

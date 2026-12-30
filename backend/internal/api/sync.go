@@ -232,7 +232,7 @@ func handleSync(deps *Deps) http.HandlerFunc {
 			writeError(w, http.StatusInternalServerError, "user lookup failed")
 			return
 		}
-		commitMsg := fmt.Sprintf("pubobs: sync %s by %s", time.Now().UTC().Format(time.RFC3339), user.Email)
+		commitMsg := fmt.Sprintf("pentaflake: sync %s by %s", time.Now().UTC().Format(time.RFC3339), user.Email)
 
 		// sha identifies the write in the response: the git commit SHA, or
 		// the native snapshot seq in string form.
