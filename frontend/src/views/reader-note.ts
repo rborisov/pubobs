@@ -1,3 +1,4 @@
+import { patchObsidianCSS } from '../theme-css';
 import {
   pubGetNote, pubListComments, pubAddComment, mintShareLink, revokeShareLink,
   type PubNoteDetail, type PubComment, type ShareMode,
@@ -507,25 +508,6 @@ async function loadComments(repoId: string, notePath: string, list: HTMLElement,
 
 function esc(s: string): string {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function patchObsidianCSS(css: string): string {
-  return css
-    // overflow:hidden and overflow:clip both prevent scrolling
-    .replace(/\boverflow\s*:\s*hidden\b/g, 'overflow: auto')
-    .replace(/\boverflow\s*:\s*clip\b/g, 'overflow: auto')
-    .replace(/\boverflow-y\s*:\s*hidden\b/g, 'overflow-y: auto')
-    .replace(/\boverflow-y\s*:\s*clip\b/g, 'overflow-y: auto')
-    .replace(/\boverflow-x\s*:\s*hidden\b/g, 'overflow-x: auto')
-    .replace(/\boverflow-x\s*:\s*clip\b/g, 'overflow-x: auto')
-    // CSS size containment locks element dimensions independent of content — kills scrolling
-    .replace(/\bcontain\s*:\s*strict\b/g, 'contain: style')
-    .replace(/\bcontain\s*:\s*content\b/g, 'contain: style')
-    .replace(/\bcontain\s*:[^;}]*\bsize\b[^;}]*/g, 'contain: style')
-    // Full-viewport heights lock the page height to the window
-    .replace(/\bheight\s*:\s*100vh\b/g, 'height: auto')
-    .replace(/\bmin-height\s*:\s*100vh\b/g, 'min-height: 0')
-    .replace(/\buser-select\s*:\s*none\b/g, 'user-select: text');
 }
 
 function renderCommentBody(text: string): string {

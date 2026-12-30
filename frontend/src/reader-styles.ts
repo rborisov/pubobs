@@ -1,10 +1,8 @@
 const STYLE_ID = 'pubobs-reader-styles';
 
 /**
- * Injects the reader's (dark-mode-aware) CSS once, and marks <body> so the
- * dark-mode `body.pubobs-reader-theme` rule below applies. The router clears
- * the body class on every navigation, so leaving the reader for an admin
- * page (which has no dark theme) always restores the normal light body.
+ * Injects the reader's CSS once, and marks <body> so the reader's rules apply.
+ * The router clears the class on every navigation.
  */
 export function ensureReaderStyles(): void {
   document.body.classList.add('pubobs-reader-theme');
@@ -121,12 +119,10 @@ export function ensureReaderStyles(): void {
     }
     /* Reading font. :where() has no specificity, so a repo's own Obsidian
        theme still wins. */
-    /* Obsidian's stylesheet reads --font-text; a user or theme font comes
-       first in the chain, Literata replaces only the app default. */
-    body.pubobs-reader-theme {
-      --font-text: var(--font-text-override, '??'), var(--font-text-theme, '??'), 'Literata', Georgia, serif;
-    }
     :where(.markdown-rendered, .r-note-title) { font-family: 'Literata', Georgia, serif; }
+    /* The title sits outside the note body, where Obsidian's h1 rule would
+       give it the page's system font. */
+    body.pubobs-reader-theme .r-note-title { font-family: var(--h1-font, var(--font-text, 'Literata', Georgia, serif)); }
     :where(.markdown-rendered) :where(code, pre) { font-family: ui-monospace, monospace; }
     .markdown-rendered table {
       border-collapse: collapse !important; width: 100%; margin: 1.5em 0;

@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "tsc --noEmit -p tsconfig.json && node esbuild.config.mjs production"
+    "build": "tsc --noEmit -p tsconfig.json && node esbuild.config.mjs production",
+    "test": "node --test test/"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
