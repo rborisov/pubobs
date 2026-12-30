@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -238,4 +239,38 @@ func (s *Store) GetBacklinks(ctx context.Context, repoID, targetPath string) ([]
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// PruneEscapedGhostNotes deletes rows left by note routes that once stored a
+// path still percent-encoded ("R%26D/a.md" for "R&D/a.md"). Such a row never
+// had content synced to it; synced or publicly shared rows are kept.
+func (s *Store) PruneEscapedGhostNotes(ctx context.Context) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, path FROM notes
+		WHERE shared_publicly=0 AND instr(path, '%') > 0
+		  AND NOT EXISTS (SELECT 1 FROM note_snapshots WHERE note_id=notes.id)`)
+	if err != nil {
+		return 0, fmt.Errorf("find ghost notes: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id, path string
+		if err := rows.Scan(&id, &path); err != nil {
+			return 0, fmt.Errorf("scan ghost note: %w", err)
+		}
+		if decoded, err := url.PathUnescape(path); err == nil && decoded != path {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("find ghost notes: %w", err)
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM notes WHERE id=?`, id); err != nil {
+			return 0, fmt.Errorf("delete ghost note: %w", err)
+		}
+	}
+	return len(ids), nil
 }

@@ -65,6 +65,11 @@ func main() {
 	} else if n > 0 {
 		log.Printf("reset %d stale 'running' migration(s) to 'failed' at boot", n)
 	}
+	if n, err := appStore.PruneEscapedGhostNotes(ctx); err != nil {
+		log.Printf("prune percent-encoded note rows: %v", err)
+	} else if n > 0 {
+		log.Printf("removed %d note row(s) stored under a percent-encoded path", n)
+	}
 	// Temporary clones left by imports that died with the process hold
 	// plaintext content and credentialed remote URLs.
 	if n, err := api.SweepStaleImportTemps(os.TempDir(), time.Hour); err != nil {

@@ -199,7 +199,10 @@ func handlePubListNotes(deps *Deps) http.HandlerFunc {
 func handlePubGetNote(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoID := chi.URLParam(r, "repoId")
-		notePath := chi.URLParam(r, "*")
+		notePath, ok := notePathParam(w, r)
+		if !ok {
+			return
+		}
 
 		repo, err := deps.Store.GetRepo(r.Context(), repoID)
 		if err != nil || repo == nil {
@@ -513,7 +516,10 @@ func handlePubComments(w http.ResponseWriter, r *http.Request, deps *Deps, repoI
 func handlePubGetRender(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoID := chi.URLParam(r, "repoId")
-		notePath := chi.URLParam(r, "*")
+		notePath, ok := notePathParam(w, r)
+		if !ok {
+			return
+		}
 
 		repo, err := deps.Store.GetRepo(r.Context(), repoID)
 		if err != nil || repo == nil {
@@ -564,7 +570,10 @@ func handlePubGetRender(deps *Deps) http.HandlerFunc {
 func handlePubGetAsset(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoID := chi.URLParam(r, "repoId")
-		assetPath := chi.URLParam(r, "*")
+		assetPath, ok := notePathParam(w, r)
+		if !ok {
+			return
+		}
 
 		// A browser cannot put an Authorization header on an <img src>, so
 		// repo access alone would make every image in every note on a
@@ -674,7 +683,10 @@ func resolveCommenter(r *http.Request, deps *Deps, clientName string) (name, ema
 func handlePubPostComment(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		repoID := chi.URLParam(r, "repoId")
-		notePath := chi.URLParam(r, "*")
+		notePath, ok := notePathParam(w, r)
+		if !ok {
+			return
+		}
 		if !strings.HasSuffix(notePath, "/comments") {
 			writeError(w, http.StatusNotFound, "not found")
 			return

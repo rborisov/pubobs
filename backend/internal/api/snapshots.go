@@ -196,3 +196,14 @@ func wildcardPath(r *http.Request) string {
 	}
 	return p
 }
+
+// notePathParam is wildcardPath for the note, render and asset routes, whose
+// paths reach the stores: a decoded path that leaves the repo is answered 404.
+func notePathParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	p := wildcardPath(r)
+	if !validRepoPath(p) {
+		writeError(w, http.StatusNotFound, "not found")
+		return "", false
+	}
+	return p, true
+}

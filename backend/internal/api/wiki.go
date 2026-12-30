@@ -55,7 +55,10 @@ func handleNoteGet(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.ClaimsFromContext(r.Context())
 		repoID := chi.URLParam(r, "id")
-		notePath := chi.URLParam(r, "*")
+		notePath, ok := notePathParam(w, r)
+		if !ok {
+			return
+		}
 
 		switch {
 		case strings.HasSuffix(notePath, "/backlinks"):
@@ -74,7 +77,10 @@ func handleNotePost(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.ClaimsFromContext(r.Context())
 		repoID := chi.URLParam(r, "id")
-		notePath := chi.URLParam(r, "*")
+		notePath, ok := notePathParam(w, r)
+		if !ok {
+			return
+		}
 
 		switch {
 		case strings.HasSuffix(notePath, "/comments"):
