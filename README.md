@@ -60,42 +60,6 @@ From a checkout on your own machine, `./deploy.sh user@server` does the same
 over SSH after backing up the database (needs `sqlite3` on the server). It
 refuses to run unless `main` matches `origin/main`.
 
-### In-app self-update (admin UI)
-
-Instance admins can also trigger an equivalent update from the **Updates**
-page in the admin UI, without SSHing into the VPS at all:
-
-1. Sign in as an instance admin and open **Updates** in the nav.
-2. Click **Check for updates** to compare the running build against the
-   latest commit on the configured branch (`main` by default).
-3. Click **Apply update**. The server does the same thing `install.sh
-   --update` does under the hood — a throwaway sparse clone of just
-   `backend/Dockerfile`, `backend/docker-compose.yml`, and the binary for
-   the host architecture (no persistent source checkout is kept), then
-   `docker compose up -d --build` to rebuild and restart. Progress and logs
-   stream into the page as it runs.
-
-The container briefly restarts as part of applying the update — the page
-keeps polling and reconnects automatically once the new container is up.
-While an update is applying, the rest of the app shows a maintenance page
-to other visitors (health checks, auth, and the update status endpoint
-itself stay reachable throughout).
-
-This is the same underlying mechanism as the `install.sh --update` CLI
-path above, just triggered from the UI instead of a shell — use whichever
-is more convenient; both remain fully supported. The CLI path is the only
-option for the *very first* install (there's no running app yet to click a
-button in), and remains a useful fallback for scripted/CI-driven deploys
-or if the UI is unreachable for some reason.
-
-**Requirements:** the in-app path needs `docker`/`git` inside the container
-and the host's `/var/run/docker.sock` and install dir bind-mounted in —
-`backend/docker-compose.yml` already sets this up for the default
-`/opt/pubobs` install path. See [Environment
-variables](#environment-variables) for how to point it at a different
-git remote/branch (e.g. a fork), and the note in that section about the
-container running as root as a consequence.
-
 ---
 
 ## Reinstall (preserve data)
@@ -131,13 +95,8 @@ curl -fsSL https://raw.githubusercontent.com/rborisov/pubobs/main/install.sh -o 
 sudo bash /tmp/pubobs-install.sh --update
 ```
 
-This pulls in the new `docker-compose.yml` (which adds the
-`/var/run/docker.sock` and install-dir bind mounts the in-app updater
-needs) and the new `Dockerfile` (which adds `docker`/`git` to the image
-and drops the non-root user — see the note in [Environment
-variables](#environment-variables)), rebuilds, and restarts. After this
-one-time update, both the CLI (`install.sh --update`) and the admin UI's
-**Updates** page track `main` on GitHub going forward.
+This rebuilds and restarts the container. From then on the installer's
+`--update` path tracks `main` on GitHub.
 
 The VPS's old `develop`-era `.git` checkout, and whatever other
 now-irrelevant source directories it kept around (this era's
@@ -225,30 +184,11 @@ PUBOBS_REPO_CACHE_TTL=24h
 PUBOBS_CACHE_CHECK_INTERVAL=1h
 PUBOBS_DISK_WARN_PCT=20
 PUBOBS_DISK_CRIT_PCT=5
-
-# In-app self-update (admin UI "Updates" page) — optional, defaults shown
-PUBOBS_UPDATE_REPO_URL=https://github.com/rborisov/pubobs.git
-PUBOBS_UPDATE_BRANCH=main
-PUBOBS_UPDATE_INSTALL_DIR=/opt/pubobs   # must match the real path on the host — see note below
 ```
 
-> **Note on `PUBOBS_UPDATE_INSTALL_DIR`:** the in-app updater runs
-> `docker compose` from *inside* the container, against the *host's*
-> Docker daemon (via the `/var/run/docker.sock` bind mount in
-> `docker-compose.yml`). For the file paths it passes to `docker compose`
-> to resolve correctly on the host, the container-internal path
-> (`/opt/pubobs`, via the `..:/opt/pubobs` bind mount) must be identical to
-> the real path on the host — which is exactly why `install.sh` always
-> installs to `/opt/pubobs` and why this variable defaults to the same
-> path. Don't change it unless you also relocate the actual install dir
-> and update the bind mount to match.
->
-> Because it needs `docker.sock` access to rebuild/restart itself, the
-> container image runs as **root** rather than the unprivileged user
-> earlier revisions used — a non-root user would need docker-group
-> membership to use the socket anyway, which is root-equivalent on the
-> host, so the separation wouldn't add real protection once that mount is
-> present.
+> **Note:** the container runs as **root**, and `docker-compose.yml` mounts
+> the host's `/var/run/docker.sock` and install directory into it. These are
+> left over from the in-app updater, which has been removed.
 
 After editing `.env`, restart the container:
 
@@ -682,7 +622,7 @@ cd /opt/pubobs/backend && docker compose logs pubobs
 
 **OIDC login fails:**
 
-- Verify the redirect URI in your provider matches exactly: `https://your-domain/auth/oidc/callback`
+- Verify the redirect URI in your provider matches exactly: `https://your-domain/auth/callback`
 - Check `PUBOBS_BASE_URL` has no trailing slash
 
 **"PUBOBS_SECRET_KEY must be 64 hex chars":**
