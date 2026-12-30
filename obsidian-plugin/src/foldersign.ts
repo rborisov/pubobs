@@ -129,7 +129,7 @@ export class FolderSigns {
 
   private async signOf(repoId: string, m: RepoMapping): Promise<Sign> {
     if (m.unavailable) {
-      return { icon: 'lock', color: 'var(--text-faint)', border: '1px solid transparent', label: 'PubObs: not available to this account' };
+      return { icon: 'lock', color: 'var(--text-faint)', border: '1px solid transparent', label: 'Pentaflake: not available to this account' };
     }
     const { app, settings } = this.host;
     const exts = parseDataFileExtensions(settings.dataFileExtensions ?? '');

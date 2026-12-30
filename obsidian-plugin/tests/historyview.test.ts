@@ -246,7 +246,7 @@ describe('the history tab', () => {
     const view = await w.openView('N/a.md');
     w.files['Other.md'] = file('Other.md');
     await w.emit('file-open', w.files['Other.md']);
-    expect(w.shown(view)).toContain('not in a PubObs folder');
+    expect(w.shown(view)).toContain('not in a Pentaflake folder');
   });
 
   it('keeps up with a rename and reports a deletion', async () => {

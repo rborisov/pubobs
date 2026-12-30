@@ -46,7 +46,7 @@ export function signFor(status: Status, access: Access, server: ServerCheck, che
   const about = server === 'offline' ? 'server not checked (offline or signed out)'
     : server === 'unsupported' ? 'server changes cannot be checked'
       : checked;
-  return { icon, color, border, label: ['PubObs: ' + words, who, about, 'click to sync'].filter(Boolean).join(' · ') };
+  return { icon, color, border, label: ['Pentaflake: ' + words, who, about, 'click to sync'].filter(Boolean).join(' · ') };
 }
 
 /** True when the server's files differ from what this vault last had. */

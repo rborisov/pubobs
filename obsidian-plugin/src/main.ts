@@ -36,7 +36,7 @@ export default class PubObsPlugin extends Plugin {
       this.settings,
       () => this.saveSettings(),
       (id, folder, sub) => this.client.upsertFolderMapping(id, folder, sub),
-      msg => new Notice(`PubObs: ${msg}`, 10000),
+      msg => new Notice(`Pentaflake: ${msg}`, 10000),
     );
     this.syncManager = new SyncManager(this.app, this.client, this.settings, () => this.saveSettings(), this.folderGuard);
 
@@ -44,7 +44,7 @@ export default class PubObsPlugin extends Plugin {
       try {
         await this.folderGuard.reconcileAll();
       } catch (e: unknown) {
-        new Notice(`PubObs: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
+        new Notice(`Pentaflake: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
       }
     });
 
@@ -68,7 +68,7 @@ export default class PubObsPlugin extends Plugin {
       try {
         await this.folderGuard.bootstrap();
       } catch (e: unknown) {
-        new Notice(`PubObs: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
+        new Notice(`Pentaflake: folder check failed — ${e instanceof Error ? e.message : String(e)}`);
       }
       await reconcile();
       this.startFolderSigns();
@@ -79,12 +79,12 @@ export default class PubObsPlugin extends Plugin {
         params,
         async () => {
           await this.saveSettings();
-          new Notice('PubObs: signed in successfully');
+          new Notice('Pentaflake: signed in successfully');
           await this.refreshRepoList();
           this.settingTab.display();
           this.refreshHistoryTabs();
         },
-        msg => new Notice(`PubObs auth error: ${msg}`),
+        msg => new Notice(`Pentaflake auth error: ${msg}`),
       );
     });
 
@@ -191,7 +191,7 @@ export default class PubObsPlugin extends Plugin {
   private async syncAllRepos(opts?: { force?: boolean }): Promise<void> {
     const repoIds = Object.keys(this.settings.repoMappings);
     if (repoIds.length === 0) {
-      new Notice('PubObs: no repos configured — open Settings to add one');
+      new Notice('Pentaflake: no repos configured — open Settings to add one');
       return;
     }
     for (const id of repoIds) await this.syncOne(id, opts);
@@ -201,7 +201,7 @@ export default class PubObsPlugin extends Plugin {
     try {
       await this.syncManager.syncRepo(repoId, opts);
     } catch (e: unknown) {
-      new Notice(`PubObs sync failed (${repoId}): ` + (e instanceof Error ? e.message : String(e)));
+      new Notice(`Pentaflake sync failed (${repoId}): ` + (e instanceof Error ? e.message : String(e)));
     }
     this.refreshHistoryTabs();
     void this.signs?.check();
@@ -210,7 +210,7 @@ export default class PubObsPlugin extends Plugin {
   private showHistory(file: TFile): void {
     const target = resolveHistoryTarget(file.path, this.settings);
     if ('reason' in target) {
-      new Notice(`PubObs: ${target.reason}`);
+      new Notice(`Pentaflake: ${target.reason}`);
       return;
     }
     void openHistory(this.app, file.path, this.settings.historyFollowsNote);
@@ -266,7 +266,7 @@ export default class PubObsPlugin extends Plugin {
       const repo = await this.client.listRepos().then(r => r.find(x => x.id === repoId), () => undefined);
       new Notice(shareCopiedText(repo ? !!repo.allow_guest : undefined), 8000);
     } catch (e: unknown) {
-      new Notice(`PubObs: failed to copy share link — ${e instanceof Error ? e.message : String(e)}`);
+      new Notice(`Pentaflake: failed to copy share link — ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -280,7 +280,7 @@ export default class PubObsPlugin extends Plugin {
       sync: id => this.syncManager.syncAndReport(id),
       confirm,
       signIn: () => this.authFlow.beginAuth(),
-      notify: m => { new Notice(`PubObs: ${m}`, 8000); },
+      notify: m => { new Notice(`Pentaflake: ${m}`, 8000); },
     });
     this.refreshHistoryTabs();
     void this.signs?.check();
@@ -318,7 +318,7 @@ export default class PubObsPlugin extends Plugin {
       }
     }
     // The refresh must never fail because of the marker scan.
-    try { await this.folderGuard.bootstrap(); } catch (e) { console.error('[PubObs] marker bootstrap failed:', e); }
+    try { await this.folderGuard.bootstrap(); } catch (e) { console.error('[Pentaflake] marker bootstrap failed:', e); }
     await this.saveSettings();
     void this.signs?.check();
   }

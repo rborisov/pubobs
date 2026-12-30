@@ -194,7 +194,7 @@ export class HistoryView extends ItemView {
     } catch (e) {
       if (generation !== this.generation) return;
       if (before === undefined) this.listEl.setText(historyErrorText(e));
-      else new Notice(`PubObs: ${historyErrorText(e)}`);
+      else new Notice(`Pentaflake: ${historyErrorText(e)}`);
     }
   }
 
@@ -325,20 +325,20 @@ export class HistoryView extends ItemView {
     const file = this.file();
     const target = this.target();
     if (!file || 'reason' in target) {
-      new Notice(`PubObs: ${'reason' in target ? target.reason : 'This file is no longer in the vault.'}`);
+      new Notice(`Pentaflake: ${'reason' in target ? target.reason : 'This file is no longer in the vault.'}`);
       return;
     }
     const { repoId, repoPath } = target;
     const { client, settings, folderGuard, app } = this.host;
     if (folderGuard.isBusy(repoId)) {
-      new Notice('PubObs: this project is syncing; try again when it finishes.');
+      new Notice('Pentaflake: this project is syncing; try again when it finishes.');
       return;
     }
     try {
       // The tab can be old: never publish over a version it has not listed.
       const latest = await client.fileHistory(repoId, repoPath);
       if (latest[0]?.seq !== this.versions[0]?.seq) {
-        new Notice('PubObs: a newer version has arrived. Check the list, then restore again.', 8000);
+        new Notice('Pentaflake: a newer version has arrived. Check the list, then restore again.', 8000);
         await this.refresh();
         return;
       }
@@ -357,10 +357,10 @@ export class HistoryView extends ItemView {
         confirm: message => new Promise(resolve => new RestoreConfirm(app, message, resolve).open()),
       }, oldText);
       if (!done) return;
-      new Notice(`PubObs: restored "${file.name}". Sync to publish it.`);
+      new Notice(`Pentaflake: restored "${file.name}". Sync to publish it.`);
       await this.renderDetail();
     } catch (e) {
-      new Notice(`PubObs: restore failed — ${historyErrorText(e)}`);
+      new Notice(`Pentaflake: restore failed — ${historyErrorText(e)}`);
     }
   }
 }

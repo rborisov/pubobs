@@ -259,7 +259,7 @@ func cleanupFailedImport(ctx context.Context, deps *Deps, cs *contentstore.Store
 }
 
 // importAuthor returns the index author id and display name of the
-// snapshots PubObs itself authors in an import: a head-only import's
+// snapshots Pentaflake itself authors in an import: a head-only import's
 // snapshot and, in both modes, the comment normalization snapshot. It is the
 // repo owner, else the acting user.
 func importAuthor(ctx context.Context, deps *Deps, repo *model.Repo, actor string) (author, authorName string) {

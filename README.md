@@ -9,9 +9,9 @@ The installer sets up Docker, configures nginx, and obtains a TLS certificate au
 
 ---
 
-# PubObs — VPS Deployment Guide
+# Pentaflake — VPS Deployment Guide
 
-PubObs is a self-hosted publishing platform for Obsidian notes. It stores your notes either in PubObs itself (native repositories) or in a Git repository it clones, serves notes to readers, and handles authentication via OIDC.
+Pentaflake is a self-hosted publishing platform for Obsidian notes. It stores your notes either in Pentaflake itself (native repositories) or in a Git repository it clones, serves notes to readers, and handles authentication via OIDC.
 
 ---
 
@@ -39,7 +39,7 @@ You will be prompted for:
 - OIDC provider credentials (Google, Yandex, or custom)
 - Whether to configure nginx and TLS automatically
 
-At the end, the installer prints the URL where PubObs is running.
+At the end, the installer prints the URL where Pentaflake is running.
 
 ---
 
@@ -158,7 +158,7 @@ rm -rf /opt/pubobs/.git /opt/pubobs/frontend /opt/pubobs/cmd /opt/pubobs/interna
 
 ## Auth Setup
 
-PubObs requires an OIDC provider. The installer asks interactively, but you can also edit `/opt/pubobs/backend/.env` afterwards.
+Pentaflake requires an OIDC provider. The installer asks interactively, but you can also edit `/opt/pubobs/backend/.env` afterwards.
 
 ### Google
 
@@ -294,13 +294,13 @@ After first boot, manage storage from the admin panel:
 
 ## Native repository storage
 
-A repository can be **native**: its notes and data files live in PubObs
-itself instead of in a Git remote that PubObs clones. This is the recommended
+A repository can be **native**: its notes and data files live in Pentaflake
+itself instead of in a Git remote that Pentaflake clones. This is the recommended
 way to create new repositories.
 
 How it differs from a git-remote repository:
 
-- **One credential.** Users sign in to PubObs only; there is no Git remote,
+- **One credential.** Users sign in to Pentaflake only; there is no Git remote,
   token or per-editor git credential to manage. (The git remote, credential and
   strict-mode settings are hidden for native repos.)
 - **Linear versions.** Every sync that changes something becomes a numbered
@@ -337,7 +337,7 @@ Upgrade the plugin on every device.
 ### Migrating an existing git repository
 
 On a git repo's page (or in the repos list) a repo admin or instance admin can
-choose **Migrate to PubObs storage**. Two modes:
+choose **Migrate to Pentaflake storage**. Two modes:
 
 - **Current files only** (fast): one version containing the files at the
   remote's head.
@@ -402,7 +402,7 @@ Right-click a file in a project folder (or open a note's **⋯** menu) for
 **Sync file**, **Sync project**, **Copy share link** and **File history**.
 **Sync file** pulls and pushes that file only and never deletes anything.
 The share link appears once a note has been synced, and history for projects
-stored in PubObs.
+stored in Pentaflake.
 
 ### The sign on project folders
 
@@ -411,7 +411,7 @@ state: ✓ up to date, ↑ you have changes, ↓ the server has a newer version,
 ↕ both, ? the server cannot be reached. The ring gives your access: solid for
 admin, none for editor, dashed for read only. Hover for the words; click to
 sync. Server changes are checked at start, after a sync and every 5 minutes,
-and only for projects stored in PubObs.
+and only for projects stored in Pentaflake.
 
 ### Switching accounts
 
@@ -426,7 +426,7 @@ removes it. The vault's files are shared by all accounts that use it.
 The Obsidian plugin's **Show file history** command lists the versions in which
 a file changed, shows the differences and restores one into your vault; the
 next sync publishes it. History is available for repositories stored in
-PubObs only.
+Pentaflake only.
 
 It opens in a tab split off to the right of the note, and the comparison
 updates as you edit. Each tab stays on the note it was opened for; turn on
@@ -439,7 +439,7 @@ server finds storage ahead of its database it refuses new saves until you do.
 
 ### Back up the server key and the database
 
-> **Important: PubObs does not back these up for you.** The content store is
+> **Important: Pentaflake does not back these up for you.** The content store is
 > encrypted with a server key that exists only in the SQLite database. If you
 > lose the key **and** the database, the stored content (including everything in
 > S3) is **unrecoverable**. Keep off-server copies of both, and of `.env`.
@@ -452,7 +452,7 @@ On the VPS (install `sqlite3` with `sudo apt install sqlite3` if missing):
 
 ```bash
 cd /opt/pubobs/backend
-# consistent copy of the database, safe while PubObs is running
+# consistent copy of the database, safe while Pentaflake is running
 sqlite3 data/db/pubobs.db ".backup '/tmp/pubobs-$(date +%F).db'"
 # the key on its own (store it in a password manager)
 sqlite3 data/db/pubobs.db "SELECT asset_encryption_key FROM storage_settings;"
@@ -477,7 +477,7 @@ What **Rebuild history** cannot do:
 
 ### Limitations
 
-- Run **one** PubObs server process per set of repos. Several processes
+- Run **one** Pentaflake server process per set of repos. Several processes
   against the same database and content store are unsupported (write coordination happens inside the process).
 - No branches or merges in native repos; no per-file executable bit.
 - Restore is API-only for now, and does not prune reader entries for notes
@@ -526,7 +526,7 @@ What **Rebuild history** cannot do:
 
 1. Install the **BRAT** community plugin in Obsidian
 2. BRAT settings → **Add Beta Plugin** → enter `rborisov/pubobs`
-3. Enable **PubObs** in Obsidian's community plugins list
+3. Enable **Pentaflake** in Obsidian's community plugins list
 
 ### Manual install
 
@@ -566,7 +566,7 @@ rather than by path:
 
 ### Data files
 
-Besides notes, PubObs syncs non-markdown files both ways — Obsidian Bases
+Besides notes, Pentaflake syncs non-markdown files both ways — Obsidian Bases
 (`.base`), CSV, JSON and YAML by default (the default list carries both the
 `yaml` and `yml` spellings). Two plugin settings control this:
 
@@ -595,7 +595,7 @@ off rather than starting fresh.
 
 ## Development
 
-This section is for building and deploying PubObs from source. If you just want to run PubObs, use the [Quick Install](#quick-install-vps) instructions above instead.
+This section is for building and deploying Pentaflake from source. If you just want to run Pentaflake, use the [Quick Install](#quick-install-vps) instructions above instead.
 
 ### Server (backend + frontend)
 

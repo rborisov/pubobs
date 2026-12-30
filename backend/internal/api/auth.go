@@ -154,6 +154,9 @@ func handleRefresh(deps *Deps) http.HandlerFunc {
 	}
 }
 
+// authPageCSS styles the server-rendered sign-in result pages.
+const authPageCSS = `body{margin:0;background:#F7FAFC;color:#12203A;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px}.card{background:#FFFFFF;border:1px solid #CFE3EF;border-radius:12px;padding:40px 32px;max-width:420px;width:100%;text-align:center}h1,h2{margin:0 0 12px;font-size:1.25rem}p{margin:0;color:#4A5B75;font-size:0.9rem;line-height:1.5}a{display:inline-block;margin-top:24px;padding:10px 24px;background:#7A5C0C;color:#FFFFFF;border-radius:8px;text-decoration:none;font-size:0.9rem}@media (prefers-color-scheme:dark){body{background:#12203A;color:#F7FAFC}.card{background:#1A2B4A;border-color:#2C4066}p{color:#A9BBD3}a{background:#C9A227;color:#12203A}}`
+
 func serveAuthError(w http.ResponseWriter, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
@@ -161,15 +164,8 @@ func serveAuthError(w http.ResponseWriter, msg string) {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>PubObs — Access denied</title>
-  <style>
-    body{margin:0;background:#f4f6fa;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
-    .card{background:#fff;border-radius:12px;box-shadow:0 4px 24px rgba(45,63,86,.10);padding:40px 32px;max-width:360px;width:100%%;text-align:center}
-    h2{margin:0 0 12px;color:#2D3F56;font-size:1.25rem}
-    p{margin:0 0 24px;color:#64748b;font-size:0.9rem;line-height:1.5}
-    a{display:inline-block;padding:10px 24px;background:#5B6B8E;color:#fff;border-radius:8px;text-decoration:none;font-size:0.9rem}
-    a:hover{background:#4a5a7a}
-  </style>
+  <title>Pentaflake — Access denied</title>
+  <style>%s</style>
 </head>
 <body>
   <div class="card">
@@ -178,7 +174,7 @@ func serveAuthError(w http.ResponseWriter, msg string) {
     <a href="/">Back to sign in</a>
   </div>
 </body>
-</html>`, msg)
+</html>`, authPageCSS, msg)
 }
 
 func serveAuthSuccess(w http.ResponseWriter, redirectURL string) {
@@ -187,15 +183,17 @@ func serveAuthSuccess(w http.ResponseWriter, redirectURL string) {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>PubObs — Signed in</title>
-  <style>body{font-family:system-ui,sans-serif;max-width:480px;margin:120px auto;padding:0 24px;color:#1a1a1a}p{color:#555}</style>
+  <title>Pentaflake — Signed in</title>
+  <style>%s</style>
 </head>
 <body>
-  <h2>Signed in successfully</h2>
-  <p>Opening Obsidian&hellip; You can close this tab.</p>
+  <div class="card">
+    <h2>Signed in successfully</h2>
+    <p>Opening Obsidian&hellip; You can close this tab.</p>
+  </div>
   <script>window.location.href = %q;</script>
 </body>
-</html>`, redirectURL)
+</html>`, authPageCSS, redirectURL)
 }
 
 func issueTokenPair(w http.ResponseWriter, deps *Deps, userID, email string, isAdmin, isUserAdmin bool) {

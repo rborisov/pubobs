@@ -238,7 +238,7 @@ export function createFolderCommitter(d: FolderCommitDeps): (raw: string) => Pro
         }
         d.setField(d.getCommitted());
       } catch (e) {
-        d.notify('PubObs: ' + (e instanceof Error ? e.message : String(e)));
+        d.notify('Pentaflake: ' + (e instanceof Error ? e.message : String(e)));
         d.setField(d.getCommitted());
       }
     } finally {

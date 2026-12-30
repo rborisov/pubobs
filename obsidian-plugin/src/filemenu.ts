@@ -1,4 +1,4 @@
-// Which PubObs entries a file's menu gets. No Obsidian imports.
+// Which Pentaflake entries a file's menu gets. No Obsidian imports.
 import { isDataFilePath, parseDataFileExtensions } from './datafiles';
 import type { PubObsSettings } from './types';
 

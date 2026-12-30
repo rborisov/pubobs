@@ -52,10 +52,10 @@ func maintenanceMode(deps *Deps) func(http.Handler) http.Handler {
 				if r.URL.Path == "/" || (!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/pub/")) {
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					w.WriteHeader(http.StatusServiceUnavailable)
-					fmt.Fprint(w, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PubObs Maintenance</title><style>body{margin:0;font-family:system-ui,sans-serif;background:#f5f7fb;color:#1f2937;display:grid;min-height:100vh;place-items:center;padding:24px}.panel{max-width:420px;background:#fff;border:1px solid #dbe3ef;border-radius:16px;padding:28px;box-shadow:0 12px 32px rgba(15,23,42,.08)}h1{margin:0 0 12px;font-size:1.4rem}p{margin:0;color:#526070;line-height:1.6}</style></head><body><div class="panel"><h1>PubObs is updating</h1><p>The site is temporarily in maintenance mode while a new version is being applied. Please try again in a minute.</p></div></body></html>`)
+					fmt.Fprint(w, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pentaflake Maintenance</title><style>`+authPageCSS+`</style></head><body><div class="card"><h1>Pentaflake is updating</h1><p>The site is temporarily in maintenance mode while a new version is being applied. Please try again in a minute.</p></div></body></html>`)
 					return
 				}
-				writeError(w, http.StatusServiceUnavailable, "PubObs is updating. Please try again shortly.")
+				writeError(w, http.StatusServiceUnavailable, "Pentaflake is updating. Please try again shortly.")
 				return
 			}
 			next.ServeHTTP(w, r)

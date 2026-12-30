@@ -46,7 +46,7 @@ export class PubObsSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Backend URL')
-      .setDesc('PubObs server address, e.g. https://pubobs.example.com')
+      .setDesc('Pentaflake server address, e.g. https://pubobs.example.com')
       .addText(text =>
         text
           .setPlaceholder('https://pubobs.example.com')
@@ -282,7 +282,7 @@ export class PubObsSettingTab extends PluginSettingTab {
     for (const [repoId, paths] of Object.entries(conflicts)) {
       const name = this.plugin.settings.repoMappings[repoId]?.repoName ?? repoId;
       el.createEl('p', {
-        text: `"${name}": the same PubObs marker exists in several folders: ${paths.join(', ')}. Sync is paused until you pick one.`,
+        text: `"${name}": the same Pentaflake marker exists in several folders: ${paths.join(', ')}. Sync is paused until you pick one.`,
         cls: 'mod-warning',
       });
       for (const path of paths) {
@@ -290,7 +290,7 @@ export class PubObsSettingTab extends PluginSettingTab {
           btn.setButtonText('Use this folder').onClick(() => {
             new ConfirmModal(
               this.app,
-              'Remove the PubObs marker from the other folder(s)? Notes are not touched.',
+              'Remove the Pentaflake marker from the other folder(s)? Notes are not touched.',
               'Remove marker',
               async () => {
                 try {

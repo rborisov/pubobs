@@ -231,7 +231,7 @@ export class SyncManager {
       // Access may be back since the project list was last refreshed.
       const found = (await this.client.listRepos()).some(r => r.id === repoId);
       if (!found) {
-        new Notice(`PubObs: "${mapping.repoName}" not synced — it is not available to this account.`, 10000);
+        new Notice(`Pentaflake: "${mapping.repoName}" not synced — it is not available to this account.`, 10000);
         return ['it is not available to this account'];
       }
       delete mapping.unavailable;
@@ -239,7 +239,7 @@ export class SyncManager {
     }
 
     if (!mapping.vaultFolder) {
-      new Notice(`PubObs: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
+      new Notice(`Pentaflake: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
       return [];
     }
 
@@ -253,7 +253,7 @@ export class SyncManager {
         blocked = e instanceof Error ? e.message : String(e);
       }
       if (blocked !== null) {
-        new Notice(`PubObs: "${mapping.repoName}" not synced — ${blocked}`, 10000);
+        new Notice(`Pentaflake: "${mapping.repoName}" not synced — ${blocked}`, 10000);
         return [blocked];
       }
     }
@@ -261,12 +261,12 @@ export class SyncManager {
     // Read after the guard: verify may have repointed the folder (a move).
     const { vaultFolder, subfolder } = this.settings.repoMappings[repoId] ?? mapping;
     if (!vaultFolder) {
-      new Notice(`PubObs: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
+      new Notice(`Pentaflake: set the vault folder for "${mapping.repoName}" in settings before syncing.`);
       return [];
     }
 
     // ── Pull phase ──────────────────────────────────────────────────────────────
-    const notice = new Notice('PubObs: checking for remote changes…', 0);
+    const notice = new Notice('Pentaflake: checking for remote changes…', 0);
     let pullState: Record<string, string> | undefined;
     const problems: string[] = [];
     const missed: string[] = []; // paths the server has that did not arrive
@@ -370,8 +370,8 @@ export class SyncManager {
           toPull.push(file);
         } catch (e) {
           const reason = e instanceof Error ? e.message : String(e);
-          console.error(`[PubObs] failed to check "${file.path}" for pulling: ${reason}`, e);
-          new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
+          console.error(`[Pentaflake] failed to check "${file.path}" for pulling: ${reason}`, e);
+          new Notice(`Pentaflake: skipped pulling "${file.path}" — ${reason}`, 10000);
           missed.push(file.path);
         }
       }
@@ -396,9 +396,9 @@ export class SyncManager {
           pulled++;
         } catch (e) {
           const reason = e instanceof Error ? e.message : String(e);
-          console.error(`[PubObs] failed to pull "${file.path}": ${reason}`, e);
+          console.error(`[Pentaflake] failed to pull "${file.path}": ${reason}`, e);
           missed.push(file.path);
-          new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
+          new Notice(`Pentaflake: skipped pulling "${file.path}" — ${reason}`, 10000);
           // A delete-vs-modify restore that failed: never send the stale
           // deletion; the next sync offers the server version again.
           if (restoring.has(file.path)) this.forgetLocalDeletion(repoId, file.path, storedPullSHAs);
@@ -489,16 +489,16 @@ export class SyncManager {
               pulledData++;
             } catch (e) {
               const reason = e instanceof Error ? e.message : String(e);
-              console.error(`[PubObs] failed to pull data file "${file.path}": ${reason}`, e);
+              console.error(`[Pentaflake] failed to pull data file "${file.path}": ${reason}`, e);
               missed.push(file.path);
-              new Notice(`PubObs: skipped pulling "${file.path}" — ${reason}`, 10000);
+              new Notice(`Pentaflake: skipped pulling "${file.path}" — ${reason}`, 10000);
             }
           }
 
           missed.push(...skipped.filter(s => wanted(s.path)).map(s => s.path));
           if (skipped.some(s => wanted(s.path))) {
             const names = skipped.filter(s => wanted(s.path)).map(s => `${s.path} (${s.reason === 'too_large' ? 'too large' : 'not text'})`);
-            new Notice(`PubObs: ${names.length} data file(s) skipped — ${names.join(', ')}`, 10000);
+            new Notice(`Pentaflake: ${names.length} data file(s) skipped — ${names.join(', ')}`, 10000);
           }
 
           this.settings.pullSHAs[repoId] = storedPullSHAs;
@@ -510,19 +510,19 @@ export class SyncManager {
         // an expected, benign state for an older server, not something to
         // alarm the user about on every single sync. Log it and move on.
         if ((e as { status?: number })?.status === 404) {
-          console.log('[PubObs] backend has no /data-files endpoint — skipping data file pull');
+          console.log('[Pentaflake] backend has no /data-files endpoint — skipping data file pull');
         } else if (dataFilesListed) {
           // The list succeeded and files may already be written to the vault
           // (per-file failures above are isolated and don't reach here) — what
           // actually failed here is persisting pullSHAs, not the data file
           // sync itself, so say that rather than the more alarming "not
           // synced".
-          console.error('[PubObs] failed to save data file sync state:', e);
-          new Notice(`PubObs: data files pulled but sync state not saved — ${reason}`, 10000);
+          console.error('[Pentaflake] failed to save data file sync state:', e);
+          new Notice(`Pentaflake: data files pulled but sync state not saved — ${reason}`, 10000);
         } else {
-          console.error('[PubObs] data file pull failed:', e);
+          console.error('[Pentaflake] data file pull failed:', e);
           problems.push('could not get the data files');
-          new Notice(`PubObs: data files not synced — ${reason}`, 10000);
+          new Notice(`Pentaflake: data files not synced — ${reason}`, 10000);
         }
       }
 
@@ -539,8 +539,8 @@ export class SyncManager {
                 try {
                   await this.createLocalCopy(vaultFolder, subfolder, n);
                 } catch (e) {
-                  console.error(`[PubObs] failed to copy "${n.path}":`, e);
-                  new Notice(`PubObs: could not copy "${n.path}" — ${e instanceof Error ? e.message : String(e)}`, 10000);
+                  console.error(`[Pentaflake] failed to copy "${n.path}":`, e);
+                  new Notice(`Pentaflake: could not copy "${n.path}" — ${e instanceof Error ? e.message : String(e)}`, 10000);
                   missed.push(n.path);
                 }
               }
@@ -555,13 +555,13 @@ export class SyncManager {
       }
 
       if (pulled > 0 || pulledData > 0) {
-        notice.setMessage(`PubObs: pulled ${pulled} note(s), ${pulledData} data file(s), pushing local changes…`);
+        notice.setMessage(`Pentaflake: pulled ${pulled} note(s), ${pulledData} data file(s), pushing local changes…`);
       }
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      console.error('[PubObs] pull phase failed:', e);
+      console.error('[Pentaflake] pull phase failed:', e);
       problems.push('could not get the latest from the server');
-      new Notice(`PubObs: pull failed — ${reason}. Continuing with local push…`, 10000);
+      new Notice(`Pentaflake: pull failed — ${reason}. Continuing with local push…`, 10000);
     } finally {
       if (pullState) this.settings.pullSHAs[repoId] = pullState;
     }
@@ -620,7 +620,7 @@ export class SyncManager {
         // Obsidian a bounded window to finish indexing before we touch it.
         const metadataReady = await this.waitForMetadataReady(f);
         if (!metadataReady) {
-          console.warn(`[PubObs] metadata cache still not ready for "${f.path}" after waiting — proceeding anyway`);
+          console.warn(`[Pentaflake] metadata cache still not ready for "${f.path}" after waiting — proceeding anyway`);
         }
 
         const used = detectPlugins(content);
@@ -636,8 +636,8 @@ export class SyncManager {
         else delete newHashes[repoPath];
         const reason = e instanceof Error ? e.message : String(e);
         failedFiles.push({ path: f.path, reason });
-        console.error(`[PubObs] failed to sync "${f.path}": ${reason}`, e);
-        new Notice(`PubObs: skipped "${f.basename}" — ${reason}`, 10000);
+        console.error(`[Pentaflake] failed to sync "${f.path}": ${reason}`, e);
+        new Notice(`Pentaflake: skipped "${f.basename}" — ${reason}`, 10000);
       }
     }
 
@@ -690,14 +690,14 @@ export class SyncManager {
         } catch (e) {
           const reason = e instanceof Error ? e.message : String(e);
           failedFiles.push({ path: f.path, reason });
-          console.error(`[PubObs] failed to read data file "${f.path}": ${reason}`, e);
+          console.error(`[Pentaflake] failed to read data file "${f.path}": ${reason}`, e);
         }
       }
     }
 
     if (oversized.length > 0) {
       new Notice(
-        `PubObs: ${oversized.length} data file(s) too large for the ${dataMaxMB} MB limit — ${oversized.join(', ')}`,
+        `Pentaflake: ${oversized.length} data file(s) too large for the ${dataMaxMB} MB limit — ${oversized.join(', ')}`,
         10000,
       );
     }
@@ -749,14 +749,14 @@ export class SyncManager {
 
     if (syncFiles.length === 0 && syncDataFiles.length === 0 && deletedPaths.length === 0) {
       if (failedFiles.length > 0) {
-        new Notice(`PubObs: nothing changed (${skipped} note(s) up to date${failedSuffix})`);
+        new Notice(`Pentaflake: nothing changed (${skipped} note(s) up to date${failedSuffix})`);
       } else {
-        new Notice(`PubObs: nothing changed (${skipped} note(s) up to date)`);
+        new Notice(`Pentaflake: nothing changed (${skipped} note(s) up to date)`);
       }
       return incomplete();
     }
 
-    console.log(`[PubObs] syncing ${syncFiles.length} changed, ${deletedPaths.length} deleted, ${skipped} unchanged, ${failedFiles.length} failed`);
+    console.log(`[Pentaflake] syncing ${syncFiles.length} changed, ${deletedPaths.length} deleted, ${skipped} unchanged, ${failedFiles.length} failed`);
     // The deletion format depends on the backend (see buildSyncPayload). A
     // mapping saved before the backend was known, or before the repo was
     // migrated to native, would send the old format to a native repo, where
@@ -835,7 +835,7 @@ export class SyncManager {
       await this.saveSettings();
 
       const dataSuffix = syncDataFiles.length > 0 ? `, ${syncDataFiles.length} data file(s)` : '';
-      new Notice(`PubObs: ${syncFiles.length} synced${dataSuffix}, ${deletedPaths.length} deleted, ${skipped} unchanged${failedSuffix} — ${syncVersionLabel(result)}`);
+      new Notice(`Pentaflake: ${syncFiles.length} synced${dataSuffix}, ${deletedPaths.length} deleted, ${skipped} unchanged${failedSuffix} — ${syncVersionLabel(result)}`);
 
       // The server enforces its own 25 MB ceiling regardless of this client's
       // setting, and reports anything it dropped. A sync that "succeeded"
@@ -843,7 +843,7 @@ export class SyncManager {
       // this surfaces — never let it pass silently.
       if (result.skipped_paths && result.skipped_paths.length > 0) {
         const names = result.skipped_paths.map(s => s.path).join(', ');
-        new Notice(`PubObs: the server skipped ${result.skipped_paths.length} file(s) — ${names}`, 10000);
+        new Notice(`Pentaflake: the server skipped ${result.skipped_paths.length} file(s) — ${names}`, 10000);
       }
     } catch (e) {
       // Nothing above ran for a failed request: no hash, ver or key cache was
@@ -852,12 +852,12 @@ export class SyncManager {
       // next sync is what resolves it.
       const notice = syncFailureNotice(e, mapping.repoName, mapping.contentBackend);
       if (notice) {
-        if (notice.kind === 'conflict') console.warn('[PubObs] sync conflict:', e);
+        if (notice.kind === 'conflict') console.warn('[Pentaflake] sync conflict:', e);
         new Notice(notice.text, 10000);
       } else {
         const reason = e instanceof Error ? e.message : String(e);
-        console.error('[PubObs] sync failed:', e);
-        new Notice(`PubObs: sync failed — ${reason}`, 10000);
+        console.error('[Pentaflake] sync failed:', e);
+        new Notice(`Pentaflake: sync failed — ${reason}`, 10000);
       }
     }
     return incomplete();
@@ -906,7 +906,7 @@ export class SyncManager {
       if (!await hasUnpushedEdits(content, hashes[path], vers[path])) hashes[path] = fnv1a(content);
     } catch (e) {
       // Unreadable now: the push phase reports it; the ver is dropped anyway.
-      console.error(`[PubObs] failed to read "${path}":`, e);
+      console.error(`[Pentaflake] failed to read "${path}":`, e);
     }
     delete vers[path];
   }
@@ -917,7 +917,7 @@ export class SyncManager {
       const repo = (await this.client.listRepos()).find(r => r.id === repoId);
       if (repo) this.settings.repoMappings[repoId].contentBackend = repo.content_backend;
     } catch (e) {
-      console.warn('[PubObs] could not refresh the repo backend; using the saved one', e);
+      console.warn('[Pentaflake] could not refresh the repo backend; using the saved one', e);
     }
   }
 
@@ -949,8 +949,8 @@ export class SyncManager {
       return true;
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      console.error(`[PubObs] failed to save conflict copy "${copyPath}": ${reason}`, e);
-      new Notice(`PubObs: could not save the server version of "${remote.path}" — ${reason}`, 10000);
+      console.error(`[Pentaflake] failed to save conflict copy "${copyPath}": ${reason}`, e);
+      new Notice(`Pentaflake: could not save the server version of "${remote.path}" — ${reason}`, 10000);
       return false;
     }
   }

@@ -23,13 +23,13 @@ describe('createFolderCommitter', () => {
   it('thrown claim notifies with prefix and resets', async () => {
     const t = setup({ claim: async () => { throw new Error('io'); } });
     await t.commit('New');
-    expect(t.notes).toEqual(['PubObs: io']);
+    expect(t.notes).toEqual(['Pentaflake: io']);
     expect(t.field).toEqual(['Old']);
   });
   it('thrown release notifies and resets', async () => {
     const t = setup({ release: async () => { throw new Error('io'); } });
     await t.commit('');
-    expect(t.notes).toEqual(['PubObs: io']);
+    expect(t.notes).toEqual(['Pentaflake: io']);
     expect(t.field).toEqual(['Old']);
   });
   it('concurrent second call runs only one claim', async () => {

@@ -104,7 +104,7 @@ describe('syncFailureNotice', () => {
 
   test('503 while migrating', () => {
     const n = syncFailureNotice(err(503, 'repo is migrating'), 'Blog', 'native');
-    expect(n?.text).toBe('PubObs: this repository is being migrated; try again in a few minutes.');
+    expect(n?.text).toBe('Pentaflake: this repository is being migrated; try again in a few minutes.');
   });
 
   test('503 contention asks to retry shortly', () => {

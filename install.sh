@@ -158,7 +158,7 @@ cleanup_repo() {
 
 collect_config() {
   echo ""
-  echo -e "${BOLD}=== PubObs Configuration ===${NC}"
+  echo -e "${BOLD}=== Pentaflake Configuration ===${NC}"
   echo ""
 
   read -rp "Domain (e.g. pubobs.example.com): " DOMAIN
@@ -362,17 +362,17 @@ obtain_tls() {
 # ── Modes ─────────────────────────────────────────────────────────────────────
 
 do_install() {
-  echo -e "${BOLD}=== PubObs Installer ===${NC}"
+  echo -e "${BOLD}=== Pentaflake Installer ===${NC}"
   echo ""
 
   if [ -f "$ENV_FILE" ]; then
-    die "PubObs is already installed at $INSTALL_DIR. Use --update or --reinstall."
+    die "Pentaflake is already installed at $INSTALL_DIR. Use --update or --reinstall."
   fi
 
   check_disk
   install_git
 
-  info "Cloning PubObs to $INSTALL_DIR..."
+  info "Cloning Pentaflake to $INSTALL_DIR..."
   sparse_clone "$INSTALL_DIR"
 
   collect_config
@@ -405,10 +405,10 @@ do_install() {
 }
 
 do_update() {
-  echo -e "${BOLD}=== PubObs Update ===${NC}"
+  echo -e "${BOLD}=== Pentaflake Update ===${NC}"
   echo ""
 
-  [ -f "$ENV_FILE" ] || die "PubObs is not installed at $INSTALL_DIR. Run without flags to install."
+  [ -f "$ENV_FILE" ] || die "Pentaflake is not installed at $INSTALL_DIR. Run without flags to install."
 
   local current_ver="(unknown)"
   [ -f "$VERSION_FILE" ] && current_ver=$(cat "$VERSION_FILE")
@@ -453,7 +453,7 @@ do_update() {
 }
 
 do_reinstall() {
-  echo -e "${BOLD}=== PubObs Reinstall ===${NC}"
+  echo -e "${BOLD}=== Pentaflake Reinstall ===${NC}"
   echo ""
   warn "This will stop all containers and remove the current installation."
 

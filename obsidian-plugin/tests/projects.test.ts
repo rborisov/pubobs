@@ -54,7 +54,7 @@ describe('project requests', () => {
       name: 'Renamed', remote_url: 'https://x.test/r.git', default_branch: 'main', username: '', password: '',
     }]);
   });
-  it('sends no remote for a project stored in PubObs', async () => {
+  it('sends no remote for a project stored in Pentaflake', async () => {
     const [, , body] = await sent(() => client.updateRepo(repo({ remote_url: 'https://x.test/old.git' }), 'Renamed'));
     expect(body.remote_url).toBe('');
   });
@@ -108,6 +108,6 @@ describe('the notice after copying a share link', () => {
     expect(shareCopiedText(false)).toContain('Guest access is off');
   });
   it('claims nothing when that is not known', () => {
-    expect(shareCopiedText(undefined)).toBe('PubObs: share link copied to clipboard');
+    expect(shareCopiedText(undefined)).toBe('Pentaflake: share link copied to clipboard');
   });
 });

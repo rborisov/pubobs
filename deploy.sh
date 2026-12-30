@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy what is on origin/main to a PubObs server, from your own machine:
+# Deploy what is on origin/main to a Pentaflake server, from your own machine:
 # back up the database there, then run the current installer with --update.
 #
 #   ./deploy.sh root@your-server

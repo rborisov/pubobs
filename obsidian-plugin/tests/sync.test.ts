@@ -1576,7 +1576,7 @@ describe('SyncManager versioned sync (base_ver, conflicts)', () => {
 
     expect(client.sync).toHaveBeenCalledTimes(1);
     expect({ p: settings.pullSHAs, s: settings.syncHashes, k: settings.noteKeys }).toEqual(before);
-    expect(notices()).toContain('PubObs: this repository is being migrated; try again in a few minutes.');
+    expect(notices()).toContain('Pentaflake: this repository is being migrated; try again in a few minutes.');
   });
 
   test('a native repo never gets the git credential hint', async () => {

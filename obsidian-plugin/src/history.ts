@@ -13,7 +13,7 @@ export function resolveHistoryTarget(filePath: string, settings: PubObsSettings)
     if (!filePath.endsWith('.md') && !isDataFilePath(filePath, parseDataFileExtensions(settings.dataFileExtensions ?? ''))) {
       return { reason: 'History is available only for notes and data files.' };
     }
-    if (m.contentBackend !== 'native') return { reason: 'History is available only for projects stored in PubObs.' };
+    if (m.contentBackend !== 'native') return { reason: 'History is available only for projects stored in Pentaflake.' };
     const relative = filePath.slice(m.vaultFolder.length + 1);
     const repoPath = m.subfolder ? `${m.subfolder.replace(/\/$/, '')}/${relative}` : relative;
     if (settings.syncHashes[repoId]?.[repoPath] === undefined && settings.pullSHAs[repoId]?.[repoPath] === undefined) {
@@ -21,7 +21,7 @@ export function resolveHistoryTarget(filePath: string, settings: PubObsSettings)
     }
     return { repoId, repoPath };
   }
-  return { reason: 'This file is not in a PubObs folder.' };
+  return { reason: 'This file is not in a Pentaflake folder.' };
 }
 
 export interface DiffLine {
@@ -76,7 +76,7 @@ export function historyErrorText(e: unknown): string {
   // A server without the endpoint answers with its static 404 page, so the
   // error has no JSON body; its own 404s do.
   const err = e as { status?: number; body?: unknown };
-  if (err?.status === 404 && err.body === undefined) return 'The PubObs server needs updating to show history.';
+  if (err?.status === 404 && err.body === undefined) return 'The Pentaflake server needs updating to show history.';
   return e instanceof Error ? e.message : String(e);
 }
 

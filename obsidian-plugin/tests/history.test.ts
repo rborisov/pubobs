@@ -19,12 +19,12 @@ describe('resolveHistoryTarget', () => {
     expect(resolveHistoryTarget('Team/Wiki/t.csv', settings())).toEqual({ repoId: 'r1', repoPath: 'docs/t.csv' });
   });
   it('says why it cannot', () => {
-    expect(resolveHistoryTarget('Elsewhere/a.md', settings())).toEqual({ reason: 'This file is not in a PubObs folder.' });
+    expect(resolveHistoryTarget('Elsewhere/a.md', settings())).toEqual({ reason: 'This file is not in a Pentaflake folder.' });
     expect(resolveHistoryTarget('Team/Wiki/new.md', settings())).toEqual({ reason: 'This file has not been synced yet.' });
     for (const backend of ['git', undefined] as const) {
       const s = settings();
       s.repoMappings.r1.contentBackend = backend;
-      expect(resolveHistoryTarget('Team/Wiki/a.md', s)).toEqual({ reason: 'History is available only for projects stored in PubObs.' });
+      expect(resolveHistoryTarget('Team/Wiki/a.md', s)).toEqual({ reason: 'History is available only for projects stored in Pentaflake.' });
     }
   });
   it('refuses other attachments', () => {
@@ -52,7 +52,7 @@ describe('diffLines', () => {
 describe('historyErrorText', () => {
   it('names an old server', () => {
     expect(historyErrorText(Object.assign(new Error('non-JSON'), { status: 404 })))
-      .toBe('The PubObs server needs updating to show history.');
+      .toBe('The Pentaflake server needs updating to show history.');
   });
   it('passes on what the server said', () => {
     expect(historyErrorText(Object.assign(new Error('repo not found'), { status: 404, body: { error: 'repo not found' } })))

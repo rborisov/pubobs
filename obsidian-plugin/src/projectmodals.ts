@@ -39,7 +39,7 @@ export class NewProjectModal extends Modal {
         try {
           if (!await this.create(folder)) b.setDisabled(false);
         } catch (e) {
-          new Notice(`PubObs: could not create the project — ${errText(e)}`, 8000);
+          new Notice(`Pentaflake: could not create the project — ${errText(e)}`, 8000);
           b.setDisabled(false);
         }
       }));
@@ -54,13 +54,13 @@ export class NewProjectModal extends Modal {
       claim: (id, f) => this.plugin.folderGuard.claim(id, f),
     }, this.name, folder);
     if (!result.created) {
-      new Notice(`PubObs: ${result.reason}`, 8000);
+      new Notice(`Pentaflake: ${result.reason}`, 8000);
       return false;
     }
     this.close();
     new Notice(result.unlinked
-      ? `PubObs: created "${this.name}", but the folder was not linked — ${result.unlinked}`
-      : `PubObs: created "${this.name}". Sync to publish the folder.`, 8000);
+      ? `Pentaflake: created "${this.name}", but the folder was not linked — ${result.unlinked}`
+      : `Pentaflake: created "${this.name}". Sync to publish the folder.`, 8000);
     this.done();
     return true;
   }
@@ -90,7 +90,7 @@ export class EditProjectModal extends Modal {
     const nameRow = new Setting(this.contentEl)
       .setName('Name')
       .addText(t => t.setValue(this.name).setDisabled(!this.renameAllowed).onChange(v => { this.name = v.trim(); }));
-    if (!this.renameAllowed) nameRow.setDesc('Update the PubObs server to rename git projects.');
+    if (!this.renameAllowed) nameRow.setDesc('Update the Pentaflake server to rename git projects.');
     new Setting(this.contentEl)
       .setName('Guest access')
       .setDesc('Anyone can read this project without signing in.')
@@ -109,7 +109,7 @@ export class EditProjectModal extends Modal {
           await this.plugin.refreshRepoList();
           this.done();
         } catch (e) {
-          new Notice(`PubObs: could not save — ${errText(e)}`, 8000);
+          new Notice(`Pentaflake: could not save — ${errText(e)}`, 8000);
           b.setDisabled(false);
         }
       }));

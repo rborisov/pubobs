@@ -67,7 +67,7 @@ function listPaths(paths: string[]): string {
 }
 
 export function conflictNoticeText(repoName: string, paths: string[]): string {
-  return `PubObs: the server has newer changes to ${paths.length} file(s) in "${repoName}": ${listPaths(paths)}. ` +
+  return `Pentaflake: the server has newer changes to ${paths.length} file(s) in "${repoName}": ${listPaths(paths)}. ` +
     'Nothing was pushed and no local file was changed; sync again to pull the server versions.';
 }
 
@@ -85,7 +85,7 @@ export function conflictCopyPath(vaultPath: string, ver: string): string {
 }
 
 export function bothChangedNoticeText(repoName: string, paths: string[]): string {
-  return `PubObs: ${paths.length} file(s) in "${repoName}" changed both here and on the server: ${listPaths(paths)}. ` +
+  return `Pentaflake: ${paths.length} file(s) in "${repoName}" changed both here and on the server: ${listPaths(paths)}. ` +
     `The server's version was saved next to each as "<name>.server-<version>.${CONFLICT_COPY_EXTENSION}", and your ` +
     'local version will be published on the next successful sync (the server keeps the overwritten version in its ' +
     'history, so nothing is lost). Obsidian hides these copies unless "Detect all file extensions" is on ' +
@@ -93,7 +93,7 @@ export function bothChangedNoticeText(repoName: string, paths: string[]): string
 }
 
 export function restoredNoticeText(repoName: string, paths: string[]): string {
-  return `PubObs: restored ${paths.length} file(s) in "${repoName}" that were deleted here but changed on the server since: ` +
+  return `Pentaflake: restored ${paths.length} file(s) in "${repoName}" that were deleted here but changed on the server since: ` +
     `${listPaths(paths)}.`;
 }
 
@@ -111,9 +111,9 @@ export function syncFailureNotice(
   }
   if (err?.status === 503) {
     if (/migrating/i.test(reason)) {
-      return { kind: 'migrating', text: 'PubObs: this repository is being migrated; try again in a few minutes.' };
+      return { kind: 'migrating', text: 'Pentaflake: this repository is being migrated; try again in a few minutes.' };
     }
-    return { kind: 'busy', text: `PubObs: the server is busy syncing "${repoName}" — try again in a moment.` };
+    return { kind: 'busy', text: `Pentaflake: the server is busy syncing "${repoName}" — try again in a moment.` };
   }
   // A 403 can mean strict-mode "no git credential configured", an ordinary
   // authorization denial (e.g. the editor role was revoked), or the git
@@ -127,7 +127,7 @@ export function syncFailureNotice(
   if (err?.status === 403 && showsGitCredentialUI(backend) && /configure your git credential/i.test(reason)) {
     return {
       kind: 'credential',
-      text: `PubObs: configure your git credential for "${repoName}" in Settings before publishing.`,
+      text: `Pentaflake: configure your git credential for "${repoName}" in Settings before publishing.`,
     };
   }
   return null;

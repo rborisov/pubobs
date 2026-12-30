@@ -132,7 +132,7 @@ func main() {
 		cancel()
 	}()
 
-	log.Printf("PubObs backend %s listening on :%s", api.Version, cfg.Port)
+	log.Printf("Pentaflake backend %s listening on :%s", api.Version, cfg.Port)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("listen: %v", err)
 	}
