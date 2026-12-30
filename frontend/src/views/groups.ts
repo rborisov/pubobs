@@ -12,7 +12,7 @@ export async function groupsView(me: Me): Promise<HTMLElement> {
   try {
     groups = await listGroups();
   } catch (e: unknown) {
-    wrap.innerHTML = `<p style="color:#c00">${e instanceof Error ? e.message : String(e)}</p>`;
+    wrap.innerHTML = `<p style="color:var(--danger)">${e instanceof Error ? e.message : String(e)}</p>`;
     return wrap;
   }
 
@@ -52,7 +52,7 @@ function renderGroups(container: HTMLElement, groups: Group[], me: Me): void {
 
   if (groups.length === 0) {
     const p = document.createElement('p');
-    p.style.color = '#888';
+    p.style.color = 'var(--muted)';
     p.textContent = 'No groups yet.';
     container.appendChild(p);
     return;
@@ -65,7 +65,7 @@ function renderGroups(container: HTMLElement, groups: Group[], me: Me): void {
 
 function groupCard(group: Group, me: Me, onDeleted: () => void): HTMLElement {
   const card = document.createElement('div');
-  card.style.cssText = 'border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:16px';
+  card.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:16px';
 
   const cardHeader = document.createElement('div');
   cardHeader.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:12px';
@@ -100,7 +100,7 @@ async function loadMembers(container: HTMLElement, groupId: string, me: Me): Pro
   try {
     members = await listGroupMembers(groupId);
   } catch (e: unknown) {
-    container.innerHTML = `<p style="color:#c00;font-size:0.8rem">${e instanceof Error ? e.message : String(e)}</p>`;
+    container.innerHTML = `<p style="color:var(--danger);font-size:0.8rem">${e instanceof Error ? e.message : String(e)}</p>`;
     return;
   }
   renderMembers(container, groupId, members, me);
@@ -111,7 +111,7 @@ function renderMembers(container: HTMLElement, groupId: string, members: GroupMe
 
   if (members.length === 0) {
     const p = document.createElement('p');
-    p.style.cssText = 'color:#94a3b8;font-size:0.85rem;margin:0 0 8px';
+    p.style.cssText = 'color:var(--muted);font-size:0.85rem;margin:0 0 8px';
     p.textContent = 'No members.';
     container.appendChild(p);
   } else {
@@ -123,7 +123,7 @@ function renderMembers(container: HTMLElement, groupId: string, members: GroupMe
       row.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:0.85rem';
 
       const uid = document.createElement('span');
-      uid.style.cssText = 'flex:1;color:#374151;font-family:monospace';
+      uid.style.cssText = 'flex:1;color:var(--text);font-family:monospace';
       uid.textContent = m.user_id;
 
       const roleToggle = mkBtn(m.role === 'admin' ? 'Admin' : 'Member', m.role === 'admin' ? 'toggle-on' : 'toggle-off');
@@ -167,10 +167,10 @@ function renderMembers(container: HTMLElement, groupId: string, members: GroupMe
   addRow.style.cssText = 'display:flex;gap:8px;align-items:center';
   const input = document.createElement('input');
   input.placeholder = 'User ID';
-  input.style.cssText = 'padding:4px 8px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.8rem;width:220px';
+  input.style.cssText = 'padding:4px 8px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.8rem;width:220px';
   const addBtn = mkBtn('Add', 'ghost');
   const errSpan = document.createElement('span');
-  errSpan.style.cssText = 'color:#c00;font-size:0.75rem;display:none';
+  errSpan.style.cssText = 'color:var(--danger);font-size:0.75rem;display:none';
   addRow.appendChild(input);
   addRow.appendChild(addBtn);
   addRow.appendChild(errSpan);
@@ -195,14 +195,14 @@ function renderMembers(container: HTMLElement, groupId: string, members: GroupMe
 
 function groupForm(onSave: (name: string) => Promise<void>, onCancel: () => void): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:20px;margin-bottom:16px';
+  wrap.style.cssText = 'background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:20px;margin-bottom:16px';
 
   const label = document.createElement('label');
-  label.style.cssText = 'font-family:system-ui,sans-serif;font-size:0.8rem;font-weight:500;color:#374151';
+  label.style.cssText = 'font-family:system-ui,sans-serif;font-size:0.8rem;font-weight:500;color:var(--text)';
   label.textContent = 'Group name';
   const input = document.createElement('input');
   input.placeholder = 'e.g. Engineering';
-  input.style.cssText = 'display:block;width:100%;margin-top:4px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem';
+  input.style.cssText = 'display:block;width:100%;margin-top:4px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem';
   label.appendChild(input);
   wrap.appendChild(label);
 
@@ -211,7 +211,7 @@ function groupForm(onSave: (name: string) => Promise<void>, onCancel: () => void
   const saveBtn = mkBtn('Create', 'primary');
   const cancelBtn = mkBtn('Cancel', 'ghost');
   const errSpan = document.createElement('span');
-  errSpan.style.cssText = 'color:#c00;font-size:0.8rem;display:none';
+  errSpan.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none';
   footer.appendChild(saveBtn);
   footer.appendChild(cancelBtn);
   footer.appendChild(errSpan);
@@ -239,8 +239,8 @@ function groupForm(onSave: (name: string) => Promise<void>, onCancel: () => void
 
 function applyToggleStyle(b: HTMLButtonElement, on: boolean): void {
   b.style.cssText = on
-    ? 'padding:2px 8px;background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;border-radius:4px;cursor:pointer;font-size:0.75rem'
-    : 'padding:2px 8px;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;border-radius:4px;cursor:pointer;font-size:0.75rem';
+    ? 'padding:2px 8px;background:transparent;color:var(--success);border:1px solid var(--success);border-radius:4px;cursor:pointer;font-size:0.75rem'
+    : 'padding:2px 8px;background:var(--hover);color:var(--muted);border:1px solid var(--border-strong);border-radius:4px;cursor:pointer;font-size:0.75rem';
 }
 
 function mkBtn(text: string, variant: 'primary' | 'ghost' | 'link' | 'link-danger' | 'toggle-on' | 'toggle-off'): HTMLButtonElement {
@@ -251,10 +251,10 @@ function mkBtn(text: string, variant: 'primary' | 'ghost' | 'link' | 'link-dange
     return b;
   }
   const styles: Record<string, string> = {
-    primary: 'padding:8px 16px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:0.875rem',
-    ghost: 'padding:8px 16px;background:none;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:0.875rem',
-    link: 'background:none;border:none;cursor:pointer;color:#5B6B8E;text-decoration:underline;font-size:0.8rem;padding:0',
-    'link-danger': 'background:none;border:none;cursor:pointer;color:#dc2626;text-decoration:underline;font-size:0.8rem;padding:0',
+    primary: 'padding:8px 16px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer;font-size:0.875rem',
+    ghost: 'padding:8px 16px;background:none;border:1px solid var(--border-strong);border-radius:6px;cursor:pointer;font-size:0.875rem',
+    link: 'background:none;border:none;cursor:pointer;color:var(--accent);text-decoration:underline;font-size:0.8rem;padding:0',
+    'link-danger': 'background:none;border:none;cursor:pointer;color:var(--danger);text-decoration:underline;font-size:0.8rem;padding:0',
   };
   b.style.cssText = styles[variant];
   return b;

@@ -203,7 +203,7 @@ function renderTagList(
     chip.style.cssText = `
       padding:3px 10px;border-radius:999px;font-size:0.75rem;cursor:pointer;border:none;
       ${active
-        ? 'background:#5B6B8E;color:#fff'
+        ? 'background:var(--accent);color:var(--on-accent)'
         : 'background:var(--r-tag-bg);color:var(--r-tag-text)'}
     `;
     chip.addEventListener('click', () => onSelect(active ? null : tag));
@@ -580,7 +580,7 @@ export async function readerListView(repoId: string, me: Me | null): Promise<HTM
       btn.style.cssText =
         'font-size:0.75rem;padding:3px 10px;border-radius:999px;border:none;cursor:pointer;' +
         (active
-          ? 'background:#5B6B8E;color:#fff'
+          ? 'background:var(--accent);color:var(--on-accent)'
           : 'background:var(--r-tag-bg);color:var(--r-tag-text)');
       btn.addEventListener('click', () => {
         if (state.sort === mode) return;

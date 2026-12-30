@@ -13,38 +13,19 @@ export function ensureReaderStyles(): void {
   style.id = STYLE_ID;
   style.textContent = `
     :root {
-      --r-bg: #ffffff;
-      --r-text: #0f172a;
-      --r-text-muted: #64748b;
-      --r-text-faint: #94a3b8;
-      --r-border: #e2e8f0;
-      --r-hover-bg: #f1f5f9;
-      --r-code-bg: #f1f5f9;
-      --r-tag-bg: #f1f5f9;
-      --r-tag-text: #475569;
-      --r-link: #5B6B8E;
-      --r-card-bg: #f8fafc;
-      --r-error: #cc0000;
+      --r-bg: var(--bg);
+      --r-text: var(--text);
+      --r-text-muted: var(--muted);
+      --r-text-faint: var(--muted);
+      --r-border: var(--border);
+      --r-hover-bg: var(--hover);
+      --r-code-bg: var(--hover);
+      --r-tag-bg: var(--hover);
+      --r-tag-text: var(--muted);
+      --r-link: var(--accent);
+      --r-card-bg: var(--surface);
+      --r-error: var(--danger);
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --r-bg: #0f172a;
-        --r-text: #e2e8f0;
-        --r-text-muted: #94a3b8;
-        --r-text-faint: #64748b;
-        --r-border: #1e293b;
-        --r-hover-bg: #1e293b;
-        --r-code-bg: #1e293b;
-        --r-tag-bg: #1e293b;
-        --r-tag-text: #94a3b8;
-        --r-link: #8094AF;
-        --r-card-bg: #1e293b;
-        --r-error: #f87171;
-      }
-    }
-    /* Scoped to a body class (toggled by the router) rather than a bare
-       "body" selector, so the reader's dark-mode theme never bleeds into
-       the admin panel, which has no dark theme of its own. */
     body.pubobs-reader-theme { background: var(--r-bg); color: var(--r-text); }
     .r-muted { color: var(--r-text-muted); }
     .r-faint { color: var(--r-text-faint); }
@@ -83,22 +64,22 @@ export function ensureReaderStyles(): void {
       box-sizing: border-box; background: var(--r-bg); color: var(--r-text);
     }
     .r-btn-primary {
-      padding: 8px 16px; background: #5B6B8E; color: #fff;
+      padding: 8px 16px; background: var(--accent); color: var(--on-accent);
       border: none; border-radius: 6px; cursor: pointer; font-size: 0.875rem;
     }
-    .r-btn-primary:hover { background: #4a5a7a; }
+    .r-btn-primary:hover { filter: brightness(1.12); }
     .r-btn-ghost {
-      background: transparent; border: 1px solid var(--r-border, #e2e8f0);
-      border-radius: 5px; cursor: pointer; color: var(--r-muted, #64748b);
+      background: transparent; border: 1px solid var(--r-border);
+      border-radius: 5px; cursor: pointer; color: var(--muted);
     }
-    .r-btn-ghost:hover { background: var(--r-border, #e2e8f0); }
+    .r-btn-ghost:hover { background: var(--r-border); }
     .r-error { color: var(--r-error); }
     .r-link { color: var(--r-link); }
     .r-share-wrap { position: relative; display: inline-block; }
     .r-share-menu {
       position: absolute; top: calc(100% + 4px); right: 0; z-index: 20;
       background: var(--r-bg); border: 1px solid var(--r-border); border-radius: 8px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.12); padding: 6px; min-width: 240px;
+      box-shadow: 0 4px 16px var(--shadow); padding: 6px; min-width: 240px;
       display: flex; flex-direction: column; gap: 2px;
     }
     .r-share-menu-item {
@@ -124,12 +105,8 @@ export function ensureReaderStyles(): void {
        bare ::selection rule. ::selection and ::-moz-selection can't be grouped
        (an unknown pseudo invalidates the whole selector list), so keep them
        as separate rules. */
-    body.pubobs-reader-theme ::selection { background: rgba(91, 107, 142, 0.35); }
-    body.pubobs-reader-theme ::-moz-selection { background: rgba(91, 107, 142, 0.35); }
-    @media (prefers-color-scheme: dark) {
-      body.pubobs-reader-theme ::selection { background: rgba(128, 148, 175, 0.45); }
-      body.pubobs-reader-theme ::-moz-selection { background: rgba(128, 148, 175, 0.45); }
-    }
+    body.pubobs-reader-theme ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+    body.pubobs-reader-theme ::-moz-selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
     /* Force rendered notes to be selectable/copyable. Obsidian themes (and
        the app CSS they mimic) frequently set user-select:none on the preview
        view; rewriting that arbitrary CSS is fragile (vendor prefixes, !important,

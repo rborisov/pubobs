@@ -1,3 +1,4 @@
+import { markSvg } from './logo';
 import { handleCallbackIfPresent, isAuthenticated, signOut } from './auth';
 import { getMe, tokenStore, type Me } from './api';
 import { register, start, navigate } from './router';
@@ -86,21 +87,6 @@ async function boot(): Promise<void> {
   start(content);
 }
 
-// Inline SVG logo mark — stacked pages with Y-branch diagram
-const LOGO_MARK = `
-<svg width="32" height="32" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M4 36 L1 33 L1 9 L4 6 L36 6 L36 36 Z" fill="#8094AF" opacity="0.35"/>
-  <path d="M6 39 L3 36 L3 12 L6 9 L39 9 L39 39 Z" fill="#6B7E9E" opacity="0.55"/>
-  <path d="M9 42 L6 39 L6 15 L9 12 L42 12 L42 42 Z" fill="#5B6B8E"/>
-  <line x1="17" y1="19" x2="26" y2="29" stroke="#2D3F56" stroke-width="2.2" stroke-linecap="round"/>
-  <line x1="35" y1="19" x2="26" y2="29" stroke="#4BB585" stroke-width="2.2" stroke-linecap="round"/>
-  <line x1="26" y1="29" x2="26" y2="38" stroke="#2D3F56" stroke-width="2.2" stroke-linecap="round"/>
-  <circle cx="17" cy="19" r="3.8" fill="#4BB585"/>
-  <circle cx="35" cy="19" r="3.8" fill="#4BB585"/>
-  <circle cx="26" cy="29" r="3.8" fill="#2D3F56"/>
-  <circle cx="26" cy="38" r="3.8" fill="#2D3F56"/>
-</svg>`.trim();
-
 function renderNav(app: HTMLElement, me: Me): void {
   const nav = document.createElement('nav');
   // Styling lives in index.html's global <style> as .app-nav so a mobile
@@ -108,56 +94,48 @@ function renderNav(app: HTMLElement, me: Me): void {
   // couldn't be overridden by a media query without !important.
   nav.className = 'app-nav';
 
-  const linkStyle = 'color:#a8bbd0;text-decoration:none;font-size:0.875rem;transition:color 0.1s';
   const logoHtml = `
-    <a href="#/dashboard"
-       style="display:flex;align-items:center;gap:8px;text-decoration:none;color:#fff">
-      ${LOGO_MARK}
-      <span style="font-weight:700;font-size:1rem;letter-spacing:-0.01em">
-        PubObs${me.is_instance_admin ? ' <span style="font-weight:400;font-size:0.75rem;color:#8094AF;margin-left:2px">admin</span>' : ''}
+    <a href="#/dashboard" class="app-nav-brand">
+      ${markSvg(32, 'solid')}
+      <span class="app-nav-wordmark">
+        pentaflake${me.is_instance_admin ? ' <span class="app-nav-role">admin</span>' : ''}
       </span>
     </a>`;
 
   if (me.is_instance_admin) {
     nav.innerHTML = `
       ${logoHtml}
-      <div style="width:1px;height:20px;background:#3d5470;margin:0 4px"></div>
-      <a href="#/repos" style="${linkStyle}">Repos</a>
-      <a href="#/users" style="${linkStyle}">Users</a>
-      <a href="#/allowlist" style="${linkStyle}">Allowlist</a>
-      <a href="#/storage" style="${linkStyle}">Storage</a>
+      <div class="app-nav-divider"></div>
+      <a href="#/repos" class="app-nav-link">Repos</a>
+      <a href="#/users" class="app-nav-link">Users</a>
+      <a href="#/allowlist" class="app-nav-link">Allowlist</a>
+      <a href="#/storage" class="app-nav-link">Storage</a>
       <span class="app-nav-spacer" style="flex:1"></span>
-      <button id="signout-btn"
-        style="background:none;border:none;color:#a8bbd0;cursor:pointer;font-size:0.875rem;padding:6px 10px;
-               border-radius:4px;transition:background 0.1s">
+      <button id="signout-btn" class="app-nav-signout">
         Sign out
       </button>
     `;
   } else if (me.is_admin) {
     nav.innerHTML = `
       ${logoHtml}
-      <div style="width:1px;height:20px;background:#3d5470;margin:0 4px"></div>
-      <a href="#/repos" style="${linkStyle}">Repos</a>
-      <a href="#/groups" style="${linkStyle}">Groups</a>
-      <a href="#/users" style="${linkStyle}">Users</a>
+      <div class="app-nav-divider"></div>
+      <a href="#/repos" class="app-nav-link">Repos</a>
+      <a href="#/groups" class="app-nav-link">Groups</a>
+      <a href="#/users" class="app-nav-link">Users</a>
       <span class="app-nav-spacer" style="flex:1"></span>
-      <span class="app-nav-email" style="color:#8094AF;font-size:0.8rem">${esc(me.email)}</span>
-      <button id="signout-btn"
-        style="background:none;border:none;color:#a8bbd0;cursor:pointer;font-size:0.875rem;padding:6px 10px;
-               border-radius:4px">
+      <span class="app-nav-email">${esc(me.email)}</span>
+      <button id="signout-btn" class="app-nav-signout">
         Sign out
       </button>
     `;
   } else {
     nav.innerHTML = `
       ${logoHtml}
-      <div style="width:1px;height:20px;background:#3d5470;margin:0 4px"></div>
-      <a href="#/dashboard" style="${linkStyle}">My repos</a>
+      <div class="app-nav-divider"></div>
+      <a href="#/dashboard" class="app-nav-link">My repos</a>
       <span class="app-nav-spacer" style="flex:1"></span>
-      <span class="app-nav-email" style="color:#8094AF;font-size:0.8rem">${esc(me.email)}</span>
-      <button id="signout-btn"
-        style="background:none;border:none;color:#a8bbd0;cursor:pointer;font-size:0.875rem;padding:6px 10px;
-               border-radius:4px">
+      <span class="app-nav-email">${esc(me.email)}</span>
+      <button id="signout-btn" class="app-nav-signout">
         Sign out
       </button>
     `;
@@ -170,8 +148,8 @@ function renderNav(app: HTMLElement, me: Me): void {
 function renderError(app: HTMLElement, msg: string): void {
   app.innerHTML = `
     <div style="max-width:480px;margin:120px auto;padding:0 24px;font-family:system-ui,sans-serif">
-      <p style="color:#c00">${msg}</p>
-      <a href="/" style="color:#5B6B8E;font-size:0.875rem">Back to login</a>
+      <p style="color:var(--danger)">${msg}</p>
+      <a href="/" style="color:var(--accent);font-size:0.875rem">Back to login</a>
     </div>
   `;
 }

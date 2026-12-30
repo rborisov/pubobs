@@ -203,16 +203,16 @@ async function loadNote(
       const renderURL = `/pub/${repoId}/render/${notePath.split('/').map(encodeURIComponent).join('/')}?key=${encodeURIComponent(effectiveKey)}`;
       htmlContent = await decryptRenderBlob(renderURL, effectiveKey);
     } catch (e) {
-      console.error('[PubObs] decryption failed:', e);
+      console.error('[Pentaflake] decryption failed:', e);
       const msg = e instanceof Error && e.message.includes('404')
         ? 'Note content is not yet available. Ask the note owner to re-sync from Obsidian.'
         : 'Could not decrypt note content.';
-      htmlContent = `<p style="color:#888;font-style:italic">${msg}</p>`;
+      htmlContent = `<p style="color:var(--muted);font-style:italic">${msg}</p>`;
     }
   } else if (note.render_pending || (note.role && note.role !== '')) {
-    htmlContent = '<p style="color:#888;font-style:italic">Note content is not yet available. Re-sync this note from Obsidian to refresh it.</p>';
+    htmlContent = '<p style="color:var(--muted);font-style:italic">Note content is not yet available. Re-sync this note from Obsidian to refresh it.</p>';
   } else {
-    htmlContent = '<p style="color:#888;font-style:italic">Open this note via a shared link to view its content.</p>';
+    htmlContent = '<p style="color:var(--muted);font-style:italic">Open this note via a shared link to view its content.</p>';
   }
   content.innerHTML = htmlContent;
 
@@ -492,7 +492,7 @@ async function loadComments(repoId: string, notePath: string, list: HTMLElement,
     meta.innerHTML = `
       <span class="r-comment-author">${esc(c.author_name || c.author_email)}</span>
       <span class="r-comment-date">${new Date(c.created_at).toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' })}</span>
-      ${c.is_outdated ? '<span style="font-size:0.75rem;color:var(--r-faint,#999);font-style:italic">added before last edit</span>' : ''}
+      ${c.is_outdated ? '<span style="font-size:0.75rem;color:var(--r-text-faint);font-style:italic">added before last edit</span>' : ''}
     `;
 
     const body = document.createElement('div');
@@ -534,7 +534,7 @@ function renderCommentBody(text: string): string {
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
     .replace(/_(.+?)_/g, '<em>$1</em>')
-    .replace(/`([^`]+)`/g, '<code style="background:#f1f5f9;padding:1px 4px;border-radius:3px;font-size:0.85em">$1</code>');
+    .replace(/`([^`]+)`/g, '<code style="background:var(--hover);padding:1px 4px;border-radius:3px;font-size:0.85em">$1</code>');
   return html
     .split(/\n\n+/)
     .map(p => `<p style="margin:0 0 6px">${p.replace(/\n/g, '<br>')}</p>`)

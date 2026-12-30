@@ -58,7 +58,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
 
   if (repos.length === 0) {
     const p = document.createElement('p');
-    p.style.color = '#888';
+    p.style.color = 'var(--muted)';
     p.textContent = 'No repos yet. Click "+ New repo" to create one.';
     container.appendChild(p);
     return;
@@ -92,7 +92,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
     storageCell.appendChild(storageBadge(repo));
 
     const remoteCell = document.createElement('td');
-    remoteCell.style.cssText = 'color:#555;font-size:0.8rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    remoteCell.style.cssText = 'color:var(--muted);font-size:0.8rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
     remoteCell.title = native ? '' : repo.remote_url;
     remoteCell.textContent = native ? '—' : repo.remote_url;
 
@@ -100,16 +100,16 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
     branchCell.textContent = native ? '—' : repo.default_branch;
 
     const ownerCell = document.createElement('td');
-    ownerCell.style.cssText = 'color:#555;font-size:0.8rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    ownerCell.style.cssText = 'color:var(--muted);font-size:0.8rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
     ownerCell.textContent = repo.owner_email ?? '—';
     ownerCell.title = repo.owner_email ?? 'No owner set';
 
     const statusCell = document.createElement('td');
     statusCell.textContent = native ? '—' : repo.is_cloned ? '● cloned' : '○ not cloned yet';
-    statusCell.title = native ? 'Stored in PubObs; there is no git working copy.' : repo.is_cloned
+    statusCell.title = native ? 'Stored in Pentaflake; there is no git working copy.' : repo.is_cloned
       ? 'This server has a local working copy of the repo, ready to serve.'
       : 'No local copy yet — this happens automatically on first sync, browse, or Import.';
-    statusCell.style.color = !native && repo.is_cloned ? '#16a34a' : '#94a3b8';
+    statusCell.style.color = !native && repo.is_cloned ? 'var(--success)' : 'var(--muted)';
 
     const guestCell = document.createElement('td');
     if (canManage) {
@@ -131,7 +131,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
       });
     } else {
       guestCell.textContent = repo.allow_guest ? 'On' : 'Off';
-      guestCell.style.color = repo.allow_guest ? '#16a34a' : '#94a3b8';
+      guestCell.style.color = repo.allow_guest ? 'var(--success)' : 'var(--muted)';
     }
 
     const actionsCell = document.createElement('td');
@@ -142,9 +142,9 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
       editLink.href = `#/repos/${repo.id}`;
       editLink.textContent = 'Edit';
       editLink.title = 'Repository, storage, and access settings';
-      editLink.style.cssText = 'color:#5B6B8E;text-decoration:underline;font-size:0.8rem;margin-right:8px';
+      editLink.style.cssText = 'color:var(--accent);text-decoration:underline;font-size:0.8rem;margin-right:8px';
       const importBtn = mkBtn('Import', 'link');
-      importBtn.title = 'Scan the remote repo\u2019s existing markdown files and register them as notes in PubObs (useful if the repo already had notes before being added here, or after pushing changes outside the Obsidian plugin).';
+      importBtn.title = 'Scan the remote repo\u2019s existing markdown files and register them as notes in Pentaflake (useful if the repo already had notes before being added here, or after pushing changes outside the Obsidian plugin).';
       importBtn.style.marginRight = '8px';
       const delBtn = mkBtn('Delete', 'link-danger');
       actionsCell.appendChild(editLink);
@@ -167,7 +167,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
         });
         actionsCell.appendChild(backupBtn);
       } else {
-        const migrateBtn = mkBtn('Migrate to PubObs storage', 'link');
+        const migrateBtn = mkBtn('Migrate to Pentaflake storage', 'link');
         migrateBtn.style.marginRight = '8px';
         migrateBtn.addEventListener('click', () => {
           openMigrateDialog(repo, () => {
@@ -193,7 +193,7 @@ function renderTable(container: HTMLElement, repos: Repo[], me: Me): void {
       });
 
       delBtn.addEventListener('click', async () => {
-        if (!confirm(`Delete repo "${repo.name}"?\n\nThis removes the repo from PubObs (the remote git repo is not affected).`)) return;
+        if (!confirm(`Delete repo "${repo.name}"?\n\nThis removes the repo from Pentaflake (the remote git repo is not affected).`)) return;
         try {
           await deleteRepo(repo.id);
           const fresh = await listRepos();
@@ -234,7 +234,7 @@ function repoForm(
 ): HTMLElement {
   const wrap = document.createElement('div');
   wrap.style.cssText =
-    'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:20px;margin:12px 0';
+    'background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:20px;margin:12px 0';
 
   const heading = document.createElement('h3');
   heading.style.cssText = 'margin:0 0 16px;font-size:1rem;font-family:system-ui,sans-serif';
@@ -263,7 +263,7 @@ function repoForm(
       continue;
     }
     const label = document.createElement('label');
-    label.style.cssText = 'font-family:system-ui,sans-serif;font-size:0.8rem;font-weight:500;color:#374151';
+    label.style.cssText = 'font-family:system-ui,sans-serif;font-size:0.8rem;font-weight:500;color:var(--text)';
     label.textContent = f.label;
     const input = document.createElement('input');
     input.name = f.name;
@@ -272,19 +272,19 @@ function repoForm(
     input.value = f.value ?? '';
     input.style.cssText =
       'display:block;width:100%;margin-top:4px;padding:6px 10px;' +
-      'border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem';
+      'border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem';
     label.appendChild(input);
     if (gitOnly.has(f.name)) gitOnlyEls.push(label);
     grid.appendChild(label);
   }
   wrap.appendChild(grid);
 
-  // Creating: an empty remote URL makes a repository stored in PubObs, which
+  // Creating: an empty remote URL makes a repository stored in Pentaflake, which
   // has no remote, branch or credentials, so hide those fields.
   if (!existing) {
     const hint = document.createElement('div');
-    hint.style.cssText = 'margin-top:10px;font-size:0.8rem;color:#475569';
-    hint.textContent = 'Leave the remote URL empty to create a repository stored in PubObs (recommended).';
+    hint.style.cssText = 'margin-top:10px;font-size:0.8rem;color:var(--muted)';
+    hint.textContent = 'Leave the remote URL empty to create a repository stored in Pentaflake (recommended).';
     wrap.appendChild(hint);
     const urlInput = grid.querySelector('input[name="remote_url"]') as HTMLInputElement;
     const syncGit = (): void => {
@@ -301,7 +301,7 @@ function repoForm(
   const saveBtn = mkBtn('Save', 'primary');
   const cancelBtn = mkBtn('Cancel', 'ghost');
   const errSpan = document.createElement('span');
-  errSpan.style.cssText = 'color:#c00;font-size:0.8rem;display:none';
+  errSpan.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none';
 
   footer.appendChild(saveBtn);
   footer.appendChild(cancelBtn);
@@ -342,8 +342,8 @@ function repoForm(
 
 function applyToggleStyle(b: HTMLButtonElement, on: boolean): void {
   b.style.cssText = on
-    ? 'padding:2px 8px;background:#d1fae5;color:#065f46;border:1px solid #6ee7b7;border-radius:4px;cursor:pointer;font-size:0.75rem'
-    : 'padding:2px 8px;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;border-radius:4px;cursor:pointer;font-size:0.75rem';
+    ? 'padding:2px 8px;background:transparent;color:var(--success);border:1px solid var(--success);border-radius:4px;cursor:pointer;font-size:0.75rem'
+    : 'padding:2px 8px;background:var(--hover);color:var(--muted);border:1px solid var(--border-strong);border-radius:4px;cursor:pointer;font-size:0.75rem';
 }
 
 function mkBtn(text: string, variant: 'primary' | 'ghost' | 'link' | 'link-danger' | 'toggle-on' | 'toggle-off'): HTMLButtonElement {
@@ -355,13 +355,13 @@ function mkBtn(text: string, variant: 'primary' | 'ghost' | 'link' | 'link-dange
   }
   const styles: Record<string, string> = {
     primary:
-      'padding:8px 16px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:0.875rem',
+      'padding:8px 16px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer;font-size:0.875rem',
     ghost:
-      'padding:8px 16px;background:none;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:0.875rem',
+      'padding:8px 16px;background:none;border:1px solid var(--border-strong);border-radius:6px;cursor:pointer;font-size:0.875rem',
     link:
-      'background:none;border:none;cursor:pointer;color:#5B6B8E;text-decoration:underline;font-size:0.8rem;padding:0',
+      'background:none;border:none;cursor:pointer;color:var(--accent);text-decoration:underline;font-size:0.8rem;padding:0',
     'link-danger':
-      'background:none;border:none;cursor:pointer;color:#dc2626;text-decoration:underline;font-size:0.8rem;padding:0',
+      'background:none;border:none;cursor:pointer;color:var(--danger);text-decoration:underline;font-size:0.8rem;padding:0',
   };
   b.style.cssText = styles[variant];
   return b;
@@ -369,7 +369,7 @@ function mkBtn(text: string, variant: 'primary' | 'ghost' | 'link' | 'link-dange
 
 function errEl(e: unknown): HTMLElement {
   const p = document.createElement('p');
-  p.style.cssText = 'color:#c00;font-family:system-ui,sans-serif';
+  p.style.cssText = 'color:var(--danger);font-family:system-ui,sans-serif';
   p.textContent = e instanceof Error ? e.message : String(e);
   return p;
 }

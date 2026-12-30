@@ -3,31 +3,70 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PubObs Admin</title>
+  <title>Pentaflake Admin</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <style>
     :root {
-      --brand-slate: #5B6B8E;
-      --brand-teal:  #4BB585;
-      --brand-dark:  #2D3F56;
-      --brand-light: #8094AF;
-      --brand-bg:    #f4f6fa;
+      color-scheme: light dark;
+      --bg: #F7FAFC;
+      --surface: #FFFFFF;
+      --hover: #E8F1F7;
+      --border: #CFE3EF;
+      --border-strong: #6F8299;
+      --text: #12203A;
+      --muted: #4A5B75;
+      --accent: #7A5C0C;
+      --on-accent: #FFFFFF;
+      --danger: #B3261E;
+      --success: #1F6B45;
+      --nav-bg: #12203A;
+      --nav-text: #F7FAFC;
+      --nav-muted: #A9BBD3;
+      --overlay: rgba(18,32,58,0.45);
+      --shadow: rgba(18,32,58,0.12);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #12203A;
+        --surface: #1A2B4A;
+        --hover: #22365A;
+        --border: #2C4066;
+        --border-strong: #6C84A8;
+        --text: #F7FAFC;
+        --muted: #A9BBD3;
+        --accent: #C9A227;
+        --on-accent: #12203A;
+        --danger: #FF9C94;
+        --success: #7FD1A6;
+        --overlay: rgba(0,0,0,0.6);
+        --shadow: rgba(0,0,0,0.4);
+      }
     }
     *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; background: var(--brand-bg); color: #1a1a1a; }
-    a { color: var(--brand-slate); }
-    input, select, button { font-family: system-ui, sans-serif; font-size: 0.875rem; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    a { color: var(--accent); }
+    input, select, textarea, button { font-family: system-ui, sans-serif; font-size: 0.875rem; }
+    input, select, textarea, button { background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; }
     table { border-collapse: collapse; width: 100%; }
-    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; }
-    th { font-weight: 600; color: #475569; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    th { font-weight: 600; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
     /* App navigation bar. Class-based (not inline in main.ts) so this mobile
        breakpoint can restyle it: on phones the fixed-height single row with a
        long email overflowed the viewport and pushed the whole page sideways.
        Below 640px the bar wraps and the email is hidden. */
     .app-nav {
-      background: var(--brand-dark); color: #fff; padding: 0 20px; height: 52px;
+      background: var(--nav-bg); color: var(--nav-text); padding: 0 20px; height: 52px;
       display: flex; align-items: center; gap: 16px;
-      font-family: system-ui, sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+      font-family: system-ui, sans-serif; box-shadow: 0 1px 3px var(--shadow);
     }
+    .app-nav-brand { display: flex; align-items: center; gap: 8px; text-decoration: none; color: var(--nav-text); }
+    .app-nav-wordmark { font-weight: 700; font-size: 1rem; letter-spacing: -0.01em; }
+    .app-nav-role { font-weight: 400; font-size: 0.75rem; color: var(--nav-muted); margin-left: 2px; }
+    .app-nav-divider { width: 1px; height: 20px; background: var(--nav-muted); opacity: 0.4; margin: 0 4px; }
+    .app-nav-link { color: var(--nav-muted); text-decoration: none; font-size: 0.875rem; }
+    .app-nav-link:hover { color: var(--nav-text); }
+    .app-nav-email { color: var(--nav-muted); font-size: 0.8rem; }
+    .app-nav-signout { background: none; border: none; color: var(--nav-muted); cursor: pointer; padding: 6px 10px; }
     @media (max-width: 640px) {
       .app-nav { height: auto; flex-wrap: wrap; padding: 8px 14px; gap: 8px 12px; }
       .app-nav-email, .app-nav-spacer { display: none; }

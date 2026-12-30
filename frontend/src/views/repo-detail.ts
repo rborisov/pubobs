@@ -25,12 +25,12 @@ export async function repoDetailView(id: string): Promise<HTMLElement> {
     users = allUsers;
     destinations = dests;
   } catch (e: unknown) {
-    wrap.innerHTML = `<p style="color:#c00">${esc(e instanceof Error ? e.message : String(e))}</p>`;
+    wrap.innerHTML = `<p style="color:var(--danger)">${esc(e instanceof Error ? e.message : String(e))}</p>`;
     return wrap;
   }
 
   if (!repo) {
-    wrap.innerHTML = `<p style="color:#c00">Repo not found.</p>`;
+    wrap.innerHTML = `<p style="color:var(--danger)">Repo not found.</p>`;
     return wrap;
   }
 
@@ -48,14 +48,14 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
   const header = document.createElement('div');
   header.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:24px';
   header.innerHTML = `
-    <a href="#/repos" style="color:#64748b;text-decoration:none;font-size:0.875rem">← Repos</a>
+    <a href="#/repos" style="color:var(--muted);text-decoration:none;font-size:0.875rem">← Repos</a>
     <h2 style="margin:0;font-size:1.25rem;flex:1">${esc(repo.name)}</h2>
   `;
   header.querySelector('h2')!.insertAdjacentElement('afterend', storageBadge(repo));
   const editBtn = mkBtn('Edit', 'ghost');
   const delBtn = mkBtn('Delete', 'danger');
   if (!native) {
-    const migrateBtn = mkBtn('Migrate to PubObs storage', 'ghost');
+    const migrateBtn = mkBtn('Migrate to Pentaflake storage', 'ghost');
     migrateBtn.addEventListener('click', () => {
       openMigrateDialog(repo, () => {
         void listRepos().then(repos => {
@@ -72,13 +72,13 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
   wrap.appendChild(header);
 
   const card = document.createElement('div');
-  card.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
+  card.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   card.innerHTML = native ? `
-    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:#475569">
-      <span style="font-weight:600">Storage backend</span><span>PubObs storage</span>
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:var(--muted)">
+      <span style="font-weight:600">Storage backend</span><span>Pentaflake storage</span>
     </div>
   ` : `
-    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:#475569">
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:var(--muted)">
       <span style="font-weight:600">Remote</span><span>${esc(repo.remote_url)}</span>
       <span style="font-weight:600">Branch</span><span>${esc(repo.default_branch)}</span>
       <span style="font-weight:600" title="Whether this server currently has a local working copy of the repo (created automatically the first time it's synced, browsed, or imported).">Status</span><span>${repo.is_cloned ? '● cloned' : '○ not cloned yet'}</span>
@@ -91,7 +91,7 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     backupRow.style.cssText = 'margin-bottom:24px';
     const backupBtn = mkBtn('Download backup (.zip)', 'ghost');
     const backupErr = document.createElement('div');
-    backupErr.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-top:8px';
+    backupErr.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none;margin-top:8px';
     wireBackupButton(backupBtn, backupErr, repo);
     backupRow.appendChild(backupBtn);
     backupRow.appendChild(backupErr);
@@ -110,18 +110,18 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
   }
 
   const storageSection = document.createElement('div');
-  storageSection.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
+  storageSection.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   wrap.appendChild(storageSection);
 
   const renderStorage = (): void => {
     storageSection.innerHTML = '';
 
     const row = document.createElement('label');
-    row.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:600;color:#475569';
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:600;color:var(--muted)';
     row.textContent = 'Storage';
 
     const select = document.createElement('select');
-    select.style.cssText = 'padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem;font-weight:normal';
+    select.style.cssText = 'padding:6px 10px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem;font-weight:normal';
     const localOpt = document.createElement('option');
     localOpt.value = '';
     localOpt.textContent = 'Local';
@@ -141,23 +141,23 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     storageSection.appendChild(row);
     if (native && nativeHasVersions === true) {
       const fixed = document.createElement('div');
-      fixed.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
+      fixed.style.cssText = 'color:var(--muted);font-size:0.8rem;margin-top:4px';
       fixed.textContent = 'Fixed once the repository has stored versions';
       storageSection.appendChild(fixed);
     }
 
     const errEl = document.createElement('div');
-    errEl.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-top:8px';
+    errEl.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none;margin-top:8px';
     storageSection.appendChild(errEl);
 
     if (repo.migration_status === 'running') {
       const status = document.createElement('div');
-      status.style.cssText = 'color:#64748b;margin-top:8px';
+      status.style.cssText = 'color:var(--muted);margin-top:8px';
       status.textContent = 'Migrating existing data to the new destination…';
       storageSection.appendChild(status);
     } else if (repo.migration_status === 'failed') {
       const status = document.createElement('div');
-      status.style.cssText = 'color:#c00;margin-top:8px';
+      status.style.cssText = 'color:var(--danger);margin-top:8px';
       status.textContent = 'Last migration failed — check server logs; data may be split across destinations.';
       storageSection.appendChild(status);
     }
@@ -226,7 +226,7 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
   if (repo.migration_status === 'running') void pollMigration();
 
   const ownerSection = document.createElement('div');
-  ownerSection.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
+  ownerSection.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   wrap.appendChild(ownerSection);
 
   const renderOwner = (): void => {
@@ -234,7 +234,7 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
 
     const ownerUser = repo.owner_user_id ? users.find(u => u.id === repo.owner_user_id) : undefined;
     const ownerRow = document.createElement('div');
-    ownerRow.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:#475569;margin-bottom:12px';
+    ownerRow.style.cssText = 'display:grid;grid-template-columns:auto 1fr;gap:6px 16px;color:var(--muted);margin-bottom:12px';
     ownerRow.innerHTML = `<span style="font-weight:600">Owner</span><span>${esc(ownerUser?.email ?? '—')}</span>`;
     ownerSection.appendChild(ownerRow);
 
@@ -242,12 +242,12 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     transferRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap';
 
     const transferLabel = document.createElement('span');
-    transferLabel.style.cssText = 'font-size:0.8rem;color:#475569';
+    transferLabel.style.cssText = 'font-size:0.8rem;color:var(--muted)';
     transferLabel.textContent = 'Set owner';
     transferRow.appendChild(transferLabel);
 
     const select = document.createElement('select');
-    select.style.cssText = 'padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem';
+    select.style.cssText = 'padding:6px 10px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem';
     // Any user can be made owner; the transfer grants them admin permissions
     // on this repo.
     for (const u of users) {
@@ -265,12 +265,12 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     ownerSection.appendChild(transferRow);
 
     const ownerNote = document.createElement('div');
-    ownerNote.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
+    ownerNote.style.cssText = 'color:var(--muted);font-size:0.8rem;margin-top:4px';
     ownerNote.textContent = 'The owner is granted admin permissions on this repo.';
     ownerSection.appendChild(ownerNote);
 
     const transferErr = document.createElement('div');
-    transferErr.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-top:8px';
+    transferErr.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none;margin-top:8px';
     ownerSection.appendChild(transferErr);
 
     transferBtn.addEventListener('click', async () => {
@@ -294,7 +294,7 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     if (native) return; // git credentials and strict mode do not apply to native repos
 
     const strictRow = document.createElement('label');
-    strictRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:16px;font-weight:600;color:#475569;cursor:pointer';
+    strictRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:16px;font-weight:600;color:var(--muted);cursor:pointer';
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = !!repo.strict_credentials;
@@ -305,12 +305,12 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
     ownerSection.appendChild(strictRow);
 
     const strictNote = document.createElement('div');
-    strictNote.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
+    strictNote.style.cssText = 'color:var(--muted);font-size:0.8rem;margin-top:4px';
     strictNote.textContent = "Editors must configure a git credential in the plugin before they can publish once strict mode is on.";
     ownerSection.appendChild(strictNote);
 
     const strictErr = document.createElement('div');
-    strictErr.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-top:8px';
+    strictErr.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none;margin-top:8px';
     ownerSection.appendChild(strictErr);
 
     checkbox.addEventListener('change', async () => {
@@ -377,7 +377,7 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
 
     if (list.length === 0) {
       const p = document.createElement('p');
-      p.style.color = '#888';
+      p.style.color = 'var(--muted)';
       p.textContent = 'No access entries.';
       accessSection.appendChild(p);
     } else {
@@ -421,8 +421,8 @@ function render(wrap: HTMLElement, repo: Repo, accessList: RepoAccess[], users: 
 
 function grantForm(users: User[], onGrant: (userId: string, role: string) => Promise<void>): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'margin-top:20px;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:16px';
-  const sel = 'display:block;margin-top:4px;padding:6px;border:1px solid #cbd5e1;border-radius:4px';
+  wrap.style.cssText = 'margin-top:20px;background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:16px';
+  const sel = 'display:block;margin-top:4px;padding:6px;border:1px solid var(--border-strong);border-radius:4px';
   wrap.innerHTML = `
     <h4 style="margin:0 0 12px;font-size:0.875rem;font-weight:600">Grant access</h4>
     <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
@@ -438,8 +438,8 @@ function grantForm(users: User[], onGrant: (userId: string, role: string) => Pro
           <option>admin</option>
         </select>
       </label>
-      <button class="grant-btn" style="padding:8px 16px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer">Grant</button>
-      <span class="grant-err" style="color:#c00;font-size:0.8rem;display:none"></span>
+      <button class="grant-btn" style="padding:8px 16px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer">Grant</button>
+      <span class="grant-err" style="color:var(--danger);font-size:0.8rem;display:none"></span>
     </div>
   `;
   wrap.querySelector('.grant-btn')!.addEventListener('click', async () => {
@@ -461,8 +461,8 @@ type EditData = { name: string; remote_url: string; default_branch: string; user
 
 function repoEditForm(repo: Repo, native: boolean, onSave: (d: EditData) => Promise<void>, onCancel: () => void): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:20px;margin-bottom:16px';
-  const inp = 'width:100%;padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;margin-top:4px';
+  wrap.style.cssText = 'background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:20px;margin-bottom:16px';
+  const inp = 'width:100%;padding:6px 10px;border:1px solid var(--border-strong);border-radius:4px;margin-top:4px';
   const gitFields = native ? '' : `
       <label>Remote URL<br><input name="remote_url" value="${esc(repo.remote_url)}" style="${inp}"></label>
       <label>Default branch<br><input name="default_branch" value="${esc(repo.default_branch)}" style="${inp}"></label>
@@ -475,9 +475,9 @@ function repoEditForm(repo: Repo, native: boolean, onSave: (d: EditData) => Prom
       <label>Name<br><input name="name" value="${esc(repo.name)}" style="${inp}"></label>${gitFields}
     </div>
     <div style="margin-top:16px;display:flex;gap:8px">
-      <button class="save" style="padding:8px 20px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer">Save</button>
-      <button class="cancel" style="padding:8px 20px;background:#e2e8f0;border:none;border-radius:6px;cursor:pointer">Cancel</button>
-      <span class="err" style="color:#c00;align-self:center;display:none"></span>
+      <button class="save" style="padding:8px 20px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer">Save</button>
+      <button class="cancel" style="padding:8px 20px;background:var(--border);border:none;border-radius:6px;cursor:pointer">Cancel</button>
+      <span class="err" style="color:var(--danger);align-self:center;display:none"></span>
     </div>
   `;
   wrap.querySelector('.cancel')!.addEventListener('click', onCancel);
@@ -503,9 +503,9 @@ function mkBtn(text: string, variant: 'ghost' | 'danger' | 'danger-sm'): HTMLBut
   const b = document.createElement('button');
   b.textContent = text;
   const styles: Record<string, string> = {
-    ghost: 'padding:8px 16px;background:none;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer',
-    danger: 'padding:8px 16px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer',
-    'danger-sm': 'padding:4px 10px;background:none;border:none;color:#dc2626;cursor:pointer;text-decoration:underline;font-size:0.8rem',
+    ghost: 'padding:8px 16px;background:none;border:1px solid var(--border-strong);border-radius:6px;cursor:pointer',
+    danger: 'padding:8px 16px;background:var(--danger);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer',
+    'danger-sm': 'padding:4px 10px;background:none;border:none;color:var(--danger);cursor:pointer;text-decoration:underline;font-size:0.8rem',
   };
   b.style.cssText = styles[variant];
   return b;

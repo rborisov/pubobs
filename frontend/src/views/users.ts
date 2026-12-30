@@ -8,7 +8,7 @@ export async function usersView(me: Me): Promise<HTMLElement> {
   try {
     users = await listUsers();
   } catch (e: unknown) {
-    wrap.innerHTML = `<p style="color:#c00">${e instanceof Error ? e.message : String(e)}</p>`;
+    wrap.innerHTML = `<p style="color:var(--danger)">${e instanceof Error ? e.message : String(e)}</p>`;
     return wrap;
   }
 
@@ -32,7 +32,7 @@ function renderTable(container: HTMLElement, users: User[], me: Me, refresh: () 
 
   if (users.length === 0) {
     const p = document.createElement('p');
-    p.style.color = '#888';
+    p.style.color = 'var(--muted)';
     p.textContent = 'No users yet.';
     container.appendChild(p);
     return;
@@ -51,16 +51,16 @@ function renderTable(container: HTMLElement, users: User[], me: Me, refresh: () 
     emailCell.textContent = user.email;
 
     const nameCell = document.createElement('td');
-    nameCell.style.color = '#64748b';
+    nameCell.style.color = 'var(--muted)';
     nameCell.textContent = user.name;
 
     const adminCell = document.createElement('td');
     adminCell.textContent = user.is_instance_admin ? '✓ admin' : '—';
-    adminCell.style.color = user.is_instance_admin ? '#16a34a' : '#94a3b8';
+    adminCell.style.color = user.is_instance_admin ? 'var(--success)' : 'var(--muted)';
 
     const statusCell = document.createElement('td');
     statusCell.textContent = user.is_banned ? 'banned' : 'active';
-    statusCell.style.color = user.is_banned ? '#dc2626' : '#475569';
+    statusCell.style.color = user.is_banned ? 'var(--danger)' : 'var(--muted)';
 
     const actionsCell = document.createElement('td');
     actionsCell.style.cssText = 'white-space:nowrap;display:flex;gap:8px';
@@ -124,8 +124,8 @@ function mkBtn(text: string, variant: 'link' | 'link-danger'): HTMLButtonElement
   const b = document.createElement('button');
   b.textContent = text;
   const styles: Record<string, string> = {
-    link: 'background:none;border:none;cursor:pointer;color:#0f172a;text-decoration:underline;font-size:0.8rem;padding:0',
-    'link-danger': 'background:none;border:none;cursor:pointer;color:#dc2626;text-decoration:underline;font-size:0.8rem;padding:0',
+    link: 'background:none;border:none;cursor:pointer;color:var(--text);text-decoration:underline;font-size:0.8rem;padding:0',
+    'link-danger': 'background:none;border:none;cursor:pointer;color:var(--danger);text-decoration:underline;font-size:0.8rem;padding:0',
   };
   b.style.cssText = styles[variant];
   return b;

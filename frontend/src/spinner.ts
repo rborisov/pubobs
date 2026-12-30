@@ -53,7 +53,7 @@ export function loadingRow(text = 'Loading…', size = 16): HTMLElement {
 /** Centered spinner filling the space where a whole page/section is about to appear. */
 export function fullPageLoader(text = 'Loading…'): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:96px 24px;color:#94a3b8;font-family:system-ui,sans-serif';
+  wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:96px 24px;color:var(--muted);font-family:system-ui,sans-serif';
   wrap.appendChild(createSpinner(28));
   const label = document.createElement('span');
   label.style.fontSize = '0.875rem';

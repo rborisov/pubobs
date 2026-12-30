@@ -79,5 +79,5 @@ async function render(): Promise<void> {
     return;
   }
   clearReaderTheming();
-  container.innerHTML = `<p style="padding:2rem;color:#888">Page not found: ${path}</p>`;
+  container.innerHTML = `<p style="padding:2rem;color:var(--muted)">Page not found: ${path}</p>`;
 }

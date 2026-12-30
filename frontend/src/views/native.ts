@@ -1,4 +1,4 @@
-// UI pieces for native (PubObs-stored) repositories: storage badge, the
+// UI pieces for native (Pentaflake-stored) repositories: storage badge, the
 // git -> native migration dialog, the bulk migration panel (instance admin),
 // the backup download and the read-only versions list.
 import {
@@ -15,13 +15,13 @@ export function isNative(repo: { content_backend?: string }): boolean {
   return repo.content_backend === 'native';
 }
 
-/** Small pill: "PubObs storage" (native) or "Git remote". Text only, no HTML. */
+/** Small pill: "Pentaflake storage" (native) or "Git remote". Text only, no HTML. */
 export function storageBadge(repo: { content_backend?: string }): HTMLElement {
   const native = isNative(repo);
   const b = document.createElement('span');
-  b.textContent = native ? 'PubObs storage' : 'Git remote';
+  b.textContent = native ? 'Pentaflake storage' : 'Git remote';
   b.style.cssText = 'display:inline-block;padding:1px 8px;border-radius:999px;font-size:0.72rem;font-weight:500;border:1px solid ' +
-    (native ? '#a5b4fc;background:#eef2ff;color:#3730a3' : '#cbd5e1;background:#f1f5f9;color:#475569');
+    (native ? 'var(--accent);background:transparent;color:var(--accent)' : 'var(--border-strong);background:transparent;color:var(--muted)');
   return b;
 }
 
@@ -29,9 +29,9 @@ function btn(text: string, variant: 'primary' | 'ghost' | 'link'): HTMLButtonEle
   const b = document.createElement('button');
   b.textContent = text;
   b.style.cssText = {
-    primary: 'padding:8px 16px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:0.875rem',
-    ghost: 'padding:8px 16px;background:none;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:0.875rem',
-    link: 'background:none;border:none;cursor:pointer;color:#5B6B8E;text-decoration:underline;font-size:0.8rem;padding:0',
+    primary: 'padding:8px 16px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer;font-size:0.875rem',
+    ghost: 'padding:8px 16px;background:none;border:1px solid var(--border-strong);border-radius:6px;cursor:pointer;font-size:0.875rem',
+    link: 'background:none;border:none;cursor:pointer;color:var(--accent);text-decoration:underline;font-size:0.8rem;padding:0',
   }[variant];
   return b;
 }
@@ -54,7 +54,7 @@ export interface HistoryOptions {
 
 export function historyOptions(): HistoryOptions {
   const el = document.createElement('div');
-  el.style.cssText = 'display:flex;flex-direction:column;gap:8px;font-size:0.875rem;color:#334155';
+  el.style.cssText = 'display:flex;flex-direction:column;gap:8px;font-size:0.875rem;color:var(--text)';
   const name = `hist-${Math.random().toString(36).slice(2)}`;
 
   const mkRadio = (label: string, checked: boolean): { row: HTMLLabelElement; input: HTMLInputElement } => {
@@ -81,10 +81,10 @@ export function historyOptions(): HistoryOptions {
   nInput.min = '1';
   nInput.max = String(MAX_MAX_COMMITS);
   nInput.value = String(DEFAULT_MAX_COMMITS);
-  nInput.style.cssText = 'width:80px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem';
+  nInput.style.cssText = 'width:80px;padding:4px 8px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem';
   hist.row.appendChild(nInput);
   const cap = document.createElement('span');
-  cap.style.cssText = 'color:#64748b;font-size:0.8rem';
+  cap.style.cssText = 'color:var(--muted);font-size:0.8rem';
   cap.textContent = `commits (max ${MAX_MAX_COMMITS})`;
   hist.row.appendChild(cap);
 
@@ -125,15 +125,15 @@ function summaryLines(r: MigrateResult): string[] {
 
 export function openMigrateDialog(repo: { id: string; name: string }, onDone: () => void): void {
   const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.45);display:flex;align-items:center;justify-content:center;z-index:1000;font-family:system-ui,sans-serif';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--overlay);display:flex;align-items:center;justify-content:center;z-index:1000;font-family:system-ui,sans-serif';
   const dlg = document.createElement('div');
   dlg.setAttribute('role', 'dialog');
-  dlg.style.cssText = 'background:#fff;border-radius:10px;padding:24px;max-width:480px;width:calc(100% - 32px);box-shadow:0 10px 30px rgba(0,0,0,0.25);font-size:0.875rem;color:#334155';
+  dlg.style.cssText = 'background:var(--surface);border-radius:10px;padding:24px;max-width:480px;width:calc(100% - 32px);box-shadow:0 10px 30px var(--shadow);font-size:0.875rem;color:var(--text)';
   overlay.appendChild(dlg);
 
   const h = document.createElement('h3');
-  h.style.cssText = 'margin:0 0 12px;font-size:1.05rem;color:#0f172a';
-  h.textContent = `Migrate "${repo.name}" to PubObs storage`;
+  h.style.cssText = 'margin:0 0 12px;font-size:1.05rem;color:var(--text)';
+  h.textContent = `Migrate "${repo.name}" to Pentaflake storage`;
   dlg.appendChild(h);
 
   const explain = document.createElement('p');
@@ -175,7 +175,7 @@ export function openMigrateDialog(repo: { id: string; name: string }, onDone: ()
     confirmBtn.disabled = true;
     cancelBtn.disabled = true;
     opts.setDisabled(true);
-    status.style.color = '#64748b';
+    status.style.color = 'var(--muted)';
     status.innerHTML = '';
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;align-items:center;gap:8px';
@@ -188,7 +188,7 @@ export function openMigrateDialog(repo: { id: string; name: string }, onDone: ()
       const res = await migrateRepoToNative(repo.id, opts.get());
       needsRefresh = true;
       status.innerHTML = '';
-      status.style.color = '#166534';
+      status.style.color = 'var(--success)';
       const ok = document.createElement('div');
       ok.style.fontWeight = '600';
       ok.textContent = 'Migration complete.';
@@ -203,7 +203,7 @@ export function openMigrateDialog(repo: { id: string; name: string }, onDone: ()
       cancelBtn.disabled = false;
     } catch (e: unknown) {
       status.innerHTML = '';
-      status.style.color = '#b91c1c';
+      status.style.color = 'var(--danger)';
       status.textContent = errText(e);
       if (errStatus(e) !== 400) needsRefresh = true;
       confirmBtn.disabled = false;
@@ -249,10 +249,10 @@ export function wireRebuildButton(button: HTMLButtonElement, msgEl: HTMLElement,
     msgEl.style.display = 'none';
     try {
       const res = await rebuildHistory(repoId);
-      msgEl.style.color = '#166534';
+      msgEl.style.color = 'var(--success)';
       msgEl.textContent = `Read ${res.read} version(s), restored ${res.restored}.`;
     } catch (e: unknown) {
-      msgEl.style.color = '#c00';
+      msgEl.style.color = 'var(--danger)';
       msgEl.textContent = errText(e);
     } finally {
       msgEl.style.display = 'block';
@@ -268,13 +268,13 @@ export function wireRebuildButton(button: HTMLButtonElement, msgEl: HTMLElement,
 // (not called when the list fails to load).
 export function versionsSection(repoId: string, users: User[], onLoaded?: (count: number) => void): HTMLElement {
   const sec = document.createElement('div');
-  sec.style.cssText = 'background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
+  sec.style.cssText = 'background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   const h = document.createElement('div');
-  h.style.cssText = 'font-weight:600;color:#475569;margin-bottom:8px';
+  h.style.cssText = 'font-weight:600;color:var(--muted);margin-bottom:8px';
   h.textContent = 'Versions';
   sec.appendChild(h);
   const body = document.createElement('div');
-  body.style.color = '#64748b';
+  body.style.color = 'var(--muted)';
   body.textContent = 'Loading…';
   sec.appendChild(body);
 
@@ -308,7 +308,7 @@ export function versionsSection(repoId: string, users: User[], onLoaded?: (count
     body.appendChild(table);
   }).catch((e: unknown) => {
     body.innerHTML = '';
-    body.style.color = '#c00';
+    body.style.color = 'var(--danger)';
     body.textContent = errText(e);
   });
   return sec;
@@ -320,17 +320,17 @@ const POLL_MS = 3000;
 
 export function bulkMigratePanel(): HTMLElement {
   const panel = document.createElement('div');
-  panel.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-top:32px;font-size:0.875rem;color:#334155';
+  panel.style.cssText = 'background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:16px;margin-top:32px;font-size:0.875rem;color:var(--text)';
 
   const h = document.createElement('h3');
   h.style.cssText = 'font-size:1rem;margin:0 0 8px';
-  h.textContent = 'Migrate git repositories to PubObs storage';
+  h.textContent = 'Migrate git repositories to Pentaflake storage';
   panel.appendChild(h);
 
   const p = document.createElement('p');
-  p.style.cssText = 'margin:0 0 12px;color:#64748b;line-height:1.5';
+  p.style.cssText = 'margin:0 0 12px;color:var(--muted);line-height:1.5';
   p.textContent =
-    'Imports every repository that still uses a git remote into PubObs storage, one after another, in the background. ' +
+    'Imports every repository that still uses a git remote into Pentaflake storage, one after another, in the background. ' +
     'Remotes are never modified or deleted. Each repository is read-only while it is imported; comment records are normalized.';
   panel.appendChild(p);
 
@@ -342,7 +342,7 @@ export function bulkMigratePanel(): HTMLElement {
   const startBtn = btn('Migrate all git repositories', 'primary');
   actions.appendChild(startBtn);
   const msg = document.createElement('span');
-  msg.style.cssText = 'font-size:0.8rem;color:#64748b';
+  msg.style.cssText = 'font-size:0.8rem;color:var(--muted)';
   actions.appendChild(msg);
   panel.appendChild(actions);
 
@@ -379,7 +379,7 @@ export function bulkMigratePanel(): HTMLElement {
 
     if (repos.length === 0) {
       const none = document.createElement('div');
-      none.style.color = '#64748b';
+      none.style.color = 'var(--muted)';
       none.textContent = 'No git repositories to migrate.';
       jobWrap.appendChild(none);
       return;
@@ -393,10 +393,10 @@ export function bulkMigratePanel(): HTMLElement {
       nameTd.textContent = r.name;
       const stateTd = document.createElement('td');
       stateTd.textContent = r.state;
-      stateTd.style.color = r.state === 'failed' ? '#b91c1c' : r.state === 'done' ? '#166534' : '#475569';
+      stateTd.style.color = r.state === 'failed' ? 'var(--danger)' : r.state === 'done' ? 'var(--success)' : 'var(--muted)';
       const resTd = document.createElement('td');
       if (r.state === 'failed') {
-        resTd.style.color = '#b91c1c';
+        resTd.style.color = 'var(--danger)';
         resTd.textContent = r.error || 'failed';
       } else if (r.state === 'done') {
         const parts = [`${r.snapshots} snapshot(s)`, `${r.files} file(s)`];
@@ -436,12 +436,12 @@ export function bulkMigratePanel(): HTMLElement {
           stop();
           startBtn.disabled = false;
           opts.setDisabled(false);
-          msg.style.color = '#b91c1c';
+          msg.style.color = 'var(--danger)';
           msg.textContent = 'The migration job is no longer known to the server; check the repository list.';
           return;
         }
         // Transient failure: keep polling, but say so.
-        msg.style.color = '#b91c1c';
+        msg.style.color = 'var(--danger)';
         msg.textContent = `Status check failed (${errText(e)}); retrying…`;
         timer = setTimeout(() => void tick(), POLL_MS);
         return;
@@ -454,9 +454,9 @@ export function bulkMigratePanel(): HTMLElement {
 
   startBtn.addEventListener('click', async () => {
     const o = opts.get();
-    if (!confirm('Migrate ALL git repositories to PubObs storage now? Each repository is read-only while it is imported. Remotes are not modified.')) return;
+    if (!confirm('Migrate ALL git repositories to Pentaflake storage now? Each repository is read-only while it is imported. Remotes are not modified.')) return;
     startBtn.disabled = true;
-    msg.style.color = '#64748b';
+    msg.style.color = 'var(--muted)';
     msg.textContent = 'Starting…';
     try {
       const { job_id, alreadyRunning } = await startMigrateJob(o);
@@ -465,7 +465,7 @@ export function bulkMigratePanel(): HTMLElement {
       render(job);
       if (job.state === 'running') poll(job_id);
     } catch (e: unknown) {
-      msg.style.color = '#b91c1c';
+      msg.style.color = 'var(--danger)';
       msg.textContent = errText(e);
       startBtn.disabled = false;
     }

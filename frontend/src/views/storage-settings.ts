@@ -28,12 +28,12 @@ export async function storageSettingsView(): Promise<HTMLElement> {
   wrap.appendChild(title);
 
   const hint = document.createElement('p');
-  hint.style.cssText = 'margin:0 0 24px;color:#64748b;font-size:0.875rem';
+  hint.style.cssText = 'margin:0 0 24px;color:var(--muted);font-size:0.875rem';
   hint.textContent = 'Render blobs and media assets are stored locally by default. Add S3-compatible destinations, choose where new repos are created, and move individual repos from each repo’s detail page.';
   wrap.appendChild(hint);
 
   const usageWrap = document.createElement('div');
-  usageWrap.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
+  usageWrap.style.cssText = 'background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:24px;font-size:0.875rem';
   wrap.appendChild(usageWrap);
 
   const defaultWrap = document.createElement('div');
@@ -53,7 +53,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
 
   const addBtn = document.createElement('button');
   addBtn.textContent = 'Add destination';
-  addBtn.style.cssText = 'padding:8px 16px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:0.875rem;margin-top:8px';
+  addBtn.style.cssText = 'padding:8px 16px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer;font-size:0.875rem;margin-top:8px';
   addBtn.addEventListener('click', () => {
     formWrap.innerHTML = '';
     formWrap.appendChild(buildDestinationForm(null, async (input) => {
@@ -71,7 +71,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
   async function reloadUsage(): Promise<void> {
     usageWrap.innerHTML = '';
     const loading = loadingRow('Loading usage…');
-    loading.style.color = '#64748b';
+    loading.style.color = 'var(--muted)';
     const hint = document.createElement('span');
     hint.style.cssText = 'opacity:0.7;margin-left:4px';
     hint.textContent = '(scanning local storage — this can take a moment for large repos)';
@@ -81,7 +81,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
     try {
       usage = await getStorageUsage();
     } catch (e: unknown) {
-      usageWrap.innerHTML = `<p style="color:#c00;margin:0">${e instanceof Error ? e.message : String(e)}</p>`;
+      usageWrap.innerHTML = `<p style="color:var(--danger);margin:0">${e instanceof Error ? e.message : String(e)}</p>`;
       return;
     }
     destUsageById = new Map(usage.destinations.map((d) => [d.id, d]));
@@ -94,7 +94,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
       ${row('Repos', formatBytes(usage.local.repos_bytes))}
       ${row('Renders', formatBytes(usage.local.renders_bytes))}
       ${row('Assets', formatBytes(usage.local.assets_bytes))}
-      <div style="border-top:1px solid #cbd5e1;margin:4px 0;max-width:320px"></div>
+      <div style="border-top:1px solid var(--border-strong);margin:4px 0;max-width:320px"></div>
       ${row('<strong>Total local</strong>', `<strong>${formatBytes(localTotal)}</strong>`)}
       ${row('Free disk', formatBytes(usage.local.free_bytes))}
     `;
@@ -104,12 +104,12 @@ export async function storageSettingsView(): Promise<HTMLElement> {
   async function reloadDestinations(): Promise<void> {
     listWrap.innerHTML = '';
     const loading = loadingRow('Loading destinations…');
-    loading.style.color = '#64748b';
+    loading.style.color = 'var(--muted)';
     listWrap.appendChild(loading);
     try {
       destinations = await listStorageDestinations();
     } catch (e: unknown) {
-      listWrap.innerHTML = `<p style="color:#c00">${e instanceof Error ? e.message : String(e)}</p>`;
+      listWrap.innerHTML = `<p style="color:var(--danger)">${e instanceof Error ? e.message : String(e)}</p>`;
       return;
     }
     renderDestinations(listWrap, destinations, destUsageById);
@@ -120,11 +120,11 @@ export async function storageSettingsView(): Promise<HTMLElement> {
     if (dests.length === 0) return;
 
     const label = document.createElement('label');
-    label.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:600;color:#475569';
+    label.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:600;color:var(--muted)';
     label.textContent = 'New repos are stored on';
 
     const select = document.createElement('select');
-    select.style.cssText = 'padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem;font-weight:normal';
+    select.style.cssText = 'padding:6px 10px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem;font-weight:normal';
     select.appendChild(new Option('Local', ''));
     for (const d of dests) select.appendChild(new Option(d.name, d.id));
     let current = dests.find((d) => d.is_default)?.id ?? '';
@@ -133,14 +133,14 @@ export async function storageSettingsView(): Promise<HTMLElement> {
     defaultWrap.appendChild(label);
 
     const note = document.createElement('div');
-    note.style.cssText = 'color:#64748b;font-size:0.8rem;margin-top:4px';
+    note.style.cssText = 'color:var(--muted);font-size:0.8rem;margin-top:4px';
     const explain = 'Applies to repos created from now on, here or in Obsidian. Existing repos stay where they are.';
     note.textContent = explain;
     defaultWrap.appendChild(note);
 
     select.addEventListener('change', async () => {
       select.disabled = true;
-      note.style.color = '#64748b';
+      note.style.color = 'var(--muted)';
       try {
         await setDefaultStorage(select.value || null);
         current = select.value;
@@ -148,7 +148,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
         note.textContent = 'Saved. ' + explain;
       } catch (e: unknown) {
         select.value = current;
-        note.style.color = '#c00';
+        note.style.color = 'var(--danger)';
         note.textContent = e instanceof Error ? e.message : String(e);
       } finally {
         select.disabled = false;
@@ -166,7 +166,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
 
     if (dests.length === 0) {
       const p = document.createElement('p');
-      p.style.cssText = 'color:#64748b;font-style:italic;margin:0 0 16px';
+      p.style.cssText = 'color:var(--muted);font-style:italic;margin:0 0 16px';
       p.textContent = 'No destinations — all repos store locally.';
       container.appendChild(p);
       return;
@@ -188,10 +188,10 @@ export async function storageSettingsView(): Promise<HTMLElement> {
       const usageCell = document.createElement('td');
       const destUsage = usageById.get(dest.id);
       if (!destUsage) {
-        usageCell.style.color = '#94a3b8';
+        usageCell.style.color = 'var(--muted)';
         usageCell.textContent = '—';
       } else if (destUsage.error) {
-        usageCell.style.color = '#c00';
+        usageCell.style.color = 'var(--danger)';
         usageCell.textContent = `unavailable — ${destUsage.error}`;
       } else {
         usageCell.textContent = `${formatBytes(destUsage.renders_bytes)} renders, ${formatBytes(destUsage.assets_bytes)} assets`;
@@ -200,7 +200,7 @@ export async function storageSettingsView(): Promise<HTMLElement> {
       const actionCell = document.createElement('td');
       const editBtn = document.createElement('button');
       editBtn.textContent = 'Edit';
-      editBtn.style.cssText = 'background:none;border:none;cursor:pointer;color:#5B6B8E;text-decoration:underline;font-size:0.8rem;padding:0;margin-right:12px';
+      editBtn.style.cssText = 'background:none;border:none;cursor:pointer;color:var(--accent);text-decoration:underline;font-size:0.8rem;padding:0;margin-right:12px';
       editBtn.addEventListener('click', () => {
         formWrap.innerHTML = '';
         formWrap.appendChild(buildDestinationForm(dest, async (input) => {
@@ -213,9 +213,9 @@ export async function storageSettingsView(): Promise<HTMLElement> {
 
       const delBtn = document.createElement('button');
       delBtn.textContent = 'Delete';
-      delBtn.style.cssText = 'background:none;border:none;cursor:pointer;color:#dc2626;text-decoration:underline;font-size:0.8rem;padding:0';
+      delBtn.style.cssText = 'background:none;border:none;cursor:pointer;color:var(--danger);text-decoration:underline;font-size:0.8rem;padding:0';
       const delErr = document.createElement('span');
-      delErr.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin-left:8px';
+      delErr.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none;margin-left:8px';
       delBtn.addEventListener('click', async () => {
         if (!confirm(`Delete destination "${dest.name}"?`)) return;
         delErr.style.display = 'none';
@@ -260,7 +260,7 @@ function buildDestinationForm(
   onCancel: () => void,
 ): HTMLElement {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'background:#f1f5f9;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-top:8px';
+  wrap.style.cssText = 'background:var(--hover);border:1px solid var(--border);border-radius:8px;padding:16px;margin-top:8px';
 
   const heading = document.createElement('h4');
   heading.style.cssText = 'margin:0 0 12px;font-size:0.875rem;font-weight:600';
@@ -278,7 +278,7 @@ function buildDestinationForm(
     input.type = 'text';
     input.value = value;
     input.placeholder = placeholder;
-    input.style.cssText = 'display:block;width:100%;margin-top:4px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:4px;font-size:0.875rem;box-sizing:border-box';
+    input.style.cssText = 'display:block;width:100%;margin-top:4px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:4px;font-size:0.875rem;box-sizing:border-box';
     label.appendChild(input);
     fields.appendChild(label);
     return input;
@@ -304,7 +304,7 @@ function buildDestinationForm(
   wrap.appendChild(fields);
 
   const errSpan = document.createElement('p');
-  errSpan.style.cssText = 'color:#c00;font-size:0.8rem;display:none;margin:0 0 12px';
+  errSpan.style.cssText = 'color:var(--danger);font-size:0.8rem;display:none;margin:0 0 12px';
   wrap.appendChild(errSpan);
 
   const btnRow = document.createElement('div');
@@ -312,7 +312,7 @@ function buildDestinationForm(
 
   const saveBtn = document.createElement('button');
   saveBtn.textContent = 'Save';
-  saveBtn.style.cssText = 'padding:8px 16px;background:#5B6B8E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:0.875rem';
+  saveBtn.style.cssText = 'padding:8px 16px;background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;cursor:pointer;font-size:0.875rem';
   saveBtn.addEventListener('click', async () => {
     errSpan.style.display = 'none';
     saveBtn.disabled = true;
@@ -337,7 +337,7 @@ function buildDestinationForm(
 
   const cancelBtn = document.createElement('button');
   cancelBtn.textContent = 'Cancel';
-  cancelBtn.style.cssText = 'padding:8px 16px;background:#e2e8f0;border:none;border-radius:6px;cursor:pointer;font-size:0.875rem';
+  cancelBtn.style.cssText = 'padding:8px 16px;background:var(--border);border:none;border-radius:6px;cursor:pointer;font-size:0.875rem';
   cancelBtn.addEventListener('click', onCancel);
 
   btnRow.appendChild(saveBtn);
