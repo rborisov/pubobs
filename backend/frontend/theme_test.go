@@ -80,3 +80,23 @@ func TestBranding(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLiterataBundled(t *testing.T) {
+	for _, subset := range []string{"latin", "latin-ext", "cyrillic", "cyrillic-ext"} {
+		for _, style := range []string{"normal", "italic"} {
+			name := "fonts/literata-" + subset + "-wght-" + style + ".woff2"
+			if b, err := fs.ReadFile(FS(), name); err != nil || len(b) == 0 {
+				t.Errorf("%s not embedded: %v", name, err)
+			}
+		}
+	}
+	html := read(t, "static/index.html")
+	for _, want := range []string{"font-family: 'Literata'", "unicode-range", "U+401-44F", "font-style: italic"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	if !strings.Contains(read(t, "../../frontend/src/reader-styles.ts"), "'Literata'") {
+		t.Error("reader-styles.ts does not use Literata")
+	}
+}

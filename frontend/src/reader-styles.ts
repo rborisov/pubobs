@@ -119,6 +119,10 @@ export function ensureReaderStyles(): void {
       user-select: text !important;
       -webkit-touch-callout: default !important;
     }
+    /* Reading font. :where() has no specificity, so a repo's own Obsidian
+       theme still wins. */
+    :where(.markdown-rendered, .r-note-title) { font-family: 'Literata', Georgia, serif; }
+    :where(.markdown-rendered) :where(code, pre) { font-family: ui-monospace, monospace; }
     .markdown-rendered table {
       border-collapse: collapse !important; width: 100%; margin: 1.5em 0;
       font-size: 0.9em;
