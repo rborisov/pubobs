@@ -100,3 +100,13 @@ func TestLiterataBundled(t *testing.T) {
 		t.Error("reader-styles.ts does not use Literata")
 	}
 }
+
+// Every synced vault uploads Obsidian's own stylesheet, which sets
+// .markdown-preview-view { font-family: var(--font-text) }. Literata has to sit
+// inside that variable chain, behind a font the user or a theme chose.
+func TestLiterataSurvivesObsidianDefaults(t *testing.T) {
+	want := "--font-text: var(--font-text-override, '??'), var(--font-text-theme, '??'), 'Literata', Georgia, serif;"
+	if !strings.Contains(read(t, "../../frontend/src/reader-styles.ts"), want) {
+		t.Errorf("reader-styles.ts lacks %q", want)
+	}
+}

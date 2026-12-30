@@ -121,6 +121,11 @@ export function ensureReaderStyles(): void {
     }
     /* Reading font. :where() has no specificity, so a repo's own Obsidian
        theme still wins. */
+    /* Obsidian's stylesheet reads --font-text; a user or theme font comes
+       first in the chain, Literata replaces only the app default. */
+    body.pubobs-reader-theme {
+      --font-text: var(--font-text-override, '??'), var(--font-text-theme, '??'), 'Literata', Georgia, serif;
+    }
     :where(.markdown-rendered, .r-note-title) { font-family: 'Literata', Georgia, serif; }
     :where(.markdown-rendered) :where(code, pre) { font-family: ui-monospace, monospace; }
     .markdown-rendered table {
